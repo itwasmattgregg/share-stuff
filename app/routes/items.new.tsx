@@ -13,6 +13,7 @@ import {
 import { syncItemTags } from "~/models/tag.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
 import { successFlash } from "~/utils/flash";
+import { composeItemName } from "~/utils/item-form";
 import { parseItemPhotoUpload } from "~/utils/item-photo.server";
 import { normalizeExternalPhotoUrl } from "~/utils/item-photo-url";
 import { parseTagsFromForm, validateTagNames } from "~/utils/tag";
@@ -39,6 +40,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const name = formData.get("name");
   const description = formData.get("description");
   const category = formData.get("category");
+  const edition = formData.get("edition");
   const condition = formData.get("condition");
   const photo = formData.get("photo");
   const intent = formData.get("intent");
@@ -92,8 +94,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ? description.trim()
       : undefined;
 
+  const itemName = composeItemName(
+    name,
+    typeof edition === "string" ? edition : null,
+    normalizedCategory
+  );
+
   const item = await createItem({
-    name: name.trim(),
+    name: itemName,
     description: normalizedDescription,
     category: normalizedCategory,
     condition: normalizedCondition,
@@ -120,7 +128,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   if (intent === "add-another") {
     const params = new URLSearchParams({
-      added: name.trim(),
+      added: itemName,
     });
     if (normalizedCategory) {
       params.set("category", normalizedCategory);
