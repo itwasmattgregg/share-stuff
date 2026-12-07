@@ -63,6 +63,7 @@ export default function ItemQuickAddForm({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isbn, setIsbn] = useState("");
+  const [edition, setEdition] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -96,6 +97,7 @@ export default function ItemQuickAddForm({
       setName("");
       setDescription("");
       setIsbn("");
+      setEdition("");
       setPhotoUrl(null);
       setLookupResults([]);
       setLookupError(null);
@@ -443,6 +445,32 @@ export default function ItemQuickAddForm({
             </ul>
           ) : null}
         </div>
+
+        {showBookTools ? (
+          <div>
+            <label
+              htmlFor="edition"
+              className="block text-sm font-medium text-gray-700"
+            >
+              Edition (optional)
+            </label>
+            <div className="mt-1">
+              <input
+                id="edition"
+                name="edition"
+                type="text"
+                value={edition}
+                onChange={(event) => setEdition(event.target.value)}
+                placeholder="e.g. Illustrated, 50th anniversary, Collector's"
+                className="w-full rounded-md border border-gray-300 px-3 py-3 text-base min-h-[44px]"
+                autoComplete="off"
+              />
+            </div>
+            <p className="mt-1 text-sm text-gray-500">
+              Added to the title so borrowers know which copy this is.
+            </p>
+          </div>
+        ) : null}
 
         {lookupError ? (
           <p className="text-sm text-danger-700" role="alert">
