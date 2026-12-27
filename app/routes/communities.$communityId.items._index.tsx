@@ -2,8 +2,8 @@ import type { LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import { Form, Link, useLoaderData } from "@remix-run/react";
 
-import { isUserMemberOfCommunity } from "~/models/community.server";
-import { getCommunityItems } from "~/models/item.server";
+import { requireActiveCommunityMember } from "~/models/community-access.server";
+import { getCommunityItems, toViewerItem } from "~/models/item.server";
 import { getPopularTags } from "~/models/tag.server";
 import CommunityItemRequestLink from "~/components/CommunityItemRequestLink";
 import TagFilterBar from "~/components/TagFilterBar";
@@ -23,17 +23,25 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Community not found", { status: 404 });
   }
 
+  await requireActiveCommunityMember({ userId, communityId });
+
   const url = new URL(request.url);
   const search = url.searchParams.get("search") || undefined;
   const tags = parseTagSlugsFromSearchParams(url.searchParams);
 
-  const [items, isMember, popularTags] = await Promise.all([
+  const [items, popularTags] = await Promise.all([
     getCommunityItems({ communityId, search, tags }),
-    isUserMemberOfCommunity({ userId, communityId }),
     getPopularTags({ userId, communityId }),
   ]);
 
-  return json({ items, search, tags, popularTags, communityId, isMember, userId });
+  return json({
+    items: items.map((item) => toViewerItem(item, userId)),
+    search,
+    tags,
+    popularTags,
+    communityId,
+    userId,
+  });
 };
 
 export default function CommunityItemsPage() {
@@ -49,14 +57,12 @@ export default function CommunityItemsPage() {
               Items shared by community members.
             </p>
           </div>
-          {data.isMember && (
-            <Link
-              to="/items/new"
-              className="rounded-lg bg-secondary-500 px-6 py-3 text-base text-white font-medium hover:bg-secondary-600 shadow-md transition-colors text-center min-h-[44px] flex items-center justify-center sm:inline-flex sm:w-auto"
-            >
-              + Add Item
-            </Link>
-          )}
+          <Link
+            to="/items/new"
+            className="rounded-lg bg-secondary-500 px-6 py-3 text-base text-white font-medium hover:bg-secondary-600 shadow-md transition-colors text-center min-h-[44px] flex items-center justify-center sm:inline-flex sm:w-auto"
+          >
+            + Add Item
+          </Link>
         </div>
 
         {/* Search Form */}
@@ -107,14 +113,12 @@ export default function CommunityItemsPage() {
           ) : (
             <>
               <p className="text-neutral-500 mb-4">No items shared by community members yet.</p>
-              {data.isMember && (
-                <Link
-                  to="/items/new"
-                  className="inline-block rounded-lg bg-secondary-500 px-6 py-3 text-white font-medium hover:bg-secondary-600 shadow-md transition-colors"
-                >
-                  Be the first to add an item
-                </Link>
-              )}
+              <Link
+                to="/items/new"
+                className="inline-block rounded-lg bg-secondary-500 px-6 py-3 text-white font-medium hover:bg-secondary-600 shadow-md transition-colors"
+              >
+                Be the first to add an item
+              </Link>
             </>
           )}
         </div>
@@ -152,7 +156,7 @@ export default function CommunityItemsPage() {
                 <div className="flex-1">
                   <h3 className="text-lg font-semibold text-neutral-900">{item.name}</h3>
                   <p className="mt-1 text-sm text-neutral-600">
-                    by {item.owner.name || item.owner.email}
+                    by {item.owner.name}
                   </p>
                 </div>
                 <div className="ml-4">

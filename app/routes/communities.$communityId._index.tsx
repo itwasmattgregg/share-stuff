@@ -2,9 +2,11 @@ import type { LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import { Form, Link, useLoaderData } from "@remix-run/react";
 
-import { getCommunityItems } from "~/models/item.server";
+import { requireActiveCommunityMember } from "~/models/community-access.server";
+import { getCommunityItems, toViewerItem } from "~/models/item.server";
 import { getPopularTags } from "~/models/tag.server";
 import CommunityItemRequestLink from "~/components/CommunityItemRequestLink";
+import CommunityRouteError from "~/components/CommunityRouteError";
 import ItemPhoto from "~/components/ItemPhoto";
 import TagFilterBar from "~/components/TagFilterBar";
 import TagPills from "~/components/TagPills";
@@ -23,6 +25,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Community not found", { status: 404 });
   }
 
+  await requireActiveCommunityMember({ userId, communityId });
+
   const url = new URL(request.url);
   const search = url.searchParams.get("search") || undefined;
   const tags = parseTagSlugsFromSearchParams(url.searchParams);
@@ -32,8 +36,19 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     getPopularTags({ userId, communityId }),
   ]);
 
-  return json({ items, search, tags, popularTags, communityId, userId });
+  return json({
+    items: items.map((item) => toViewerItem(item, userId)),
+    search,
+    tags,
+    popularTags,
+    communityId,
+    userId,
+  });
 };
+
+export function ErrorBoundary() {
+  return <CommunityRouteError />;
+}
 
 export default function CommunityIndexPage() {
   const data = useLoaderData<typeof loader>();
@@ -142,7 +157,7 @@ export default function CommunityIndexPage() {
                 <div className="flex-1">
                   <h3 className="text-lg font-semibold text-neutral-900">{item.name}</h3>
                   <p className="mt-1 text-sm text-neutral-600">
-                    by {item.owner.name || item.owner.email}
+                    by {item.owner.name}
                   </p>
                 </div>
                 <div className="ml-4">

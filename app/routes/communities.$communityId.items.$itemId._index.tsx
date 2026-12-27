@@ -5,8 +5,12 @@ import { Link, useLoaderData } from "@remix-run/react";
 import CommunityItemRequestLink from "~/components/CommunityItemRequestLink";
 import ItemPhoto from "~/components/ItemPhoto";
 import TagPills from "~/components/TagPills";
-import { isUserMemberOfCommunity } from "~/models/community.server";
-import { getItem, isItemVisibleInCommunity } from "~/models/item.server";
+import { requireActiveCommunityMember } from "~/models/community-access.server";
+import {
+  getItem,
+  isItemVisibleInCommunity,
+  toViewerItem,
+} from "~/models/item.server";
 import { requireUserId } from "~/session.server";
 import {
   getItemLendingDisplay,
@@ -22,10 +26,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Not found", { status: 404 });
   }
 
-  const isMember = await isUserMemberOfCommunity({ userId, communityId });
-  if (!isMember) {
-    throw new Response("Forbidden", { status: 403 });
-  }
+  await requireActiveCommunityMember({ userId, communityId });
 
   const item = await getItem({ id: itemId });
   if (!item) {
@@ -38,7 +39,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   }
 
   return json({
-    item,
+    item: toViewerItem(item, userId),
     communityId,
     userId,
     isOwner: item.ownerId === userId,
@@ -69,7 +70,7 @@ export default function CommunityItemDetailPage() {
         <div>
           <h2 className="text-2xl font-bold text-neutral-900">{item.name}</h2>
           <p className="mt-1 text-neutral-600">
-            Shared by {item.owner.name || item.owner.email}
+            Shared by {item.owner.name}
           </p>
         </div>
         {isOwner ? (

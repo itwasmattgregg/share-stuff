@@ -46,6 +46,31 @@ export function communityItemOwnerFilter(communityId: string) {
   };
 }
 
+/**
+ * Matches owners who share at least one active community with the user, where
+ * both of them are the community's owner or an approved member.
+ */
+export function sharesActiveCommunityFilter(userId: string) {
+  const communityIncludesUser = {
+    isArchived: false,
+    OR: [
+      { ownerId: userId },
+      { memberships: { some: { userId, status: "APPROVED" } } },
+    ],
+  };
+
+  return {
+    OR: [
+      { ownedCommunities: { some: communityIncludesUser } },
+      {
+        communityMemberships: {
+          some: { status: "APPROVED", community: communityIncludesUser },
+        },
+      },
+    ],
+  };
+}
+
 const itemTagsInclude = {
   itemTags: {
     include: {
@@ -132,6 +157,80 @@ export async function getItem({ id }: { id: string }) {
   });
 }
 
+/** Only what the borrowing UI needs; never loads who the requester is. */
+const viewerLendingRequestsSelect = {
+  where: { status: { in: ACTIVE_BORROWER_REQUEST_STATUSES } },
+  select: { requesterId: true, status: true, createdAt: true },
+};
+
+/** A label other members can see without exposing the full email address. */
+export function getMemberDisplayName({
+  name,
+  email,
+}: {
+  name: string | null;
+  email: string;
+}) {
+  return name?.trim() || email.split("@")[0];
+}
+
+/**
+ * Shapes an item for community, search and tag pages. Members may see that an
+ * item is requested or borrowed but not by whom, so everyone else's requests
+ * lose their requester and an out-of-band checkout loses its name. The result
+ * still works with the helpers in `~/utils/lending-request`.
+ */
+export function toViewerItem<TItemTag>(
+  item: Pick<
+    Item,
+    | "id"
+    | "name"
+    | "description"
+    | "category"
+    | "condition"
+    | "photoKey"
+    | "photoUrl"
+    | "isAvailable"
+    | "checkedOutTo"
+    | "ownerId"
+  > & {
+    owner: { id: string; name: string | null; email: string };
+    itemTags: TItemTag[];
+    lendingRequests: Pick<
+      LendingRequest,
+      "requesterId" | "status" | "createdAt"
+    >[];
+  },
+  viewerId: string
+) {
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    category: item.category,
+    condition: item.condition,
+    photoKey: item.photoKey,
+    photoUrl: item.photoUrl,
+    isAvailable: item.isAvailable,
+    checkedOutTo: item.checkedOutTo?.trim() ? "Someone" : null,
+    ownerId: item.ownerId,
+    owner: { id: item.owner.id, name: getMemberDisplayName(item.owner) },
+    itemTags: item.itemTags,
+    lendingRequests: item.lendingRequests
+      .filter((request) =>
+        ACTIVE_BORROWER_REQUEST_STATUSES.includes(
+          request.status as LendingStatus
+        )
+      )
+      .map((request) => ({
+        // An id alone would identify a borrower who also shares items.
+        requesterId: request.requesterId === viewerId ? viewerId : "",
+        status: request.status,
+        createdAt: request.createdAt,
+      })),
+  };
+}
+
 export async function getCommunityItems({
   communityId,
   search,
@@ -183,25 +282,13 @@ export async function getCommunityItems({
         select: { id: true, email: true, name: true },
       },
       ...itemTagsInclude,
-      lendingRequests: {
-        where: {
-          status: {
-            in: ["PENDING", "APPROVED", "BORROWED"],
-          },
-        },
-        include: {
-          requester: {
-            select: { id: true, email: true, name: true },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      },
+      lendingRequests: viewerLendingRequestsSelect,
     },
     orderBy: { createdAt: "desc" },
   });
 }
 
-const communityItemsInclude = {
+export const communityItemsInclude = {
   owner: {
     select: {
       id: true,
@@ -215,19 +302,7 @@ const communityItemsInclude = {
     },
   },
   ...itemTagsInclude,
-  lendingRequests: {
-    where: {
-      status: {
-        in: ["PENDING", "APPROVED", "BORROWED"],
-      },
-    },
-    include: {
-      requester: {
-        select: { id: true, email: true, name: true },
-      },
-    },
-    orderBy: { createdAt: "asc" as const },
-  },
+  lendingRequests: viewerLendingRequestsSelect,
 };
 
 export function getVisibleCommunitiesForItem(
@@ -261,7 +336,9 @@ export async function searchItemsInUserCommunities({
     return [];
   }
 
-  const userCommunities = await getUserCommunities({ userId });
+  const userCommunities = (await getUserCommunities({ userId })).filter(
+    (community) => !community.isArchived
+  );
   if (userCommunities.length === 0) {
     return [];
   }
@@ -290,7 +367,7 @@ export async function searchItemsInUserCommunities({
     );
 
     return {
-      ...item,
+      ...toViewerItem(item, userId),
       visibleCommunities,
       primaryCommunityId: visibleCommunities[0]?.id ?? userCommunities[0].id,
     };
@@ -478,6 +555,14 @@ export async function requestToBorrowItem({
 
   if (item.ownerId === requesterId) {
     throw new Error("You cannot request your own item");
+  }
+
+  const sharedCount = await prisma.item.count({
+    where: { id: itemId, owner: sharesActiveCommunityFilter(requesterId) },
+  });
+
+  if (sharedCount === 0) {
+    throw new Error("You do not share a community with this item's owner");
   }
 
   const request = await prisma.lendingRequest.create({
