@@ -9,12 +9,14 @@ import {
   Scripts,
   ScrollRestoration,
   isRouteErrorResponse,
+  useLoaderData,
   useRouteError,
 } from "@remix-run/react";
 
 import ErrorPage from "~/components/ErrorPage";
 import NetworkErrorPage from "~/components/NetworkErrorPage";
 import OfflineBanner from "~/components/OfflineBanner";
+import OfflineQueueProvider from "~/components/OfflineQueueProvider";
 import { getUser, takeFlashMessage } from "~/session.server";
 import { getUnreadNotificationCount } from "~/models/notification.server";
 import stylesheet from "~/tailwind.css";
@@ -119,9 +121,13 @@ function Document({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const { user } = useLoaderData<typeof loader>();
+
   return (
     <Document>
-      <Outlet />
+      <OfflineQueueProvider userId={user?.id ?? null}>
+        <Outlet />
+      </OfflineQueueProvider>
     </Document>
   );
 }

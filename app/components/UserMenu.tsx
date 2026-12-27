@@ -1,6 +1,7 @@
-import { Form, Link } from "@remix-run/react";
+import { Link } from "@remix-run/react";
 import { useState } from "react";
 
+import LogoutForm from "~/components/LogoutForm";
 import type { User } from "~/models/user.server";
 
 type UserMenuProps = {
@@ -64,14 +65,7 @@ export default function UserMenu({
               </Link>
             ) : null}
             <div className="my-1 border-t border-neutral-200" />
-            <Form action="/logout" method="post">
-              <button
-                type="submit"
-                className="block w-full px-4 py-2 text-left text-sm text-danger-600 hover:bg-danger-50"
-              >
-                Logout
-              </button>
-            </Form>
+            <LogoutForm buttonClassName="block w-full px-4 py-2 text-left text-sm text-danger-600 hover:bg-danger-50" />
           </div>
         </>
       )}

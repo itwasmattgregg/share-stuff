@@ -1,12 +1,32 @@
-import { Link, Form, useLocation } from "@remix-run/react";
+import { Link, useLocation } from "@remix-run/react";
 import { useState } from "react";
 import ShareStuffLogo from "~/components/ShareStuffLogo";
 import FlashBanner from "~/components/FlashBanner";
 import GlobalSearchBar from "~/components/GlobalSearchBar";
+import LogoutForm from "~/components/LogoutForm";
+import { useOfflineQueue } from "~/components/OfflineQueueProvider";
 import StandaloneBackButton from "~/components/StandaloneBackButton";
 import UserMenu from "~/components/UserMenu";
 import type { FlashMessage } from "~/utils/flash";
 import { useOptionalUser, useMatchesData } from "~/utils";
+
+/** Shown on every page while items added offline are still on this device. */
+function PendingUploadsBadge() {
+  const { items } = useOfflineQueue();
+  if (items.length === 0) return null;
+
+  return (
+    <Link
+      to="/items"
+      className="flex min-h-[44px] items-center"
+      aria-label={`${items.length} waiting to upload`}
+    >
+      <span className="whitespace-nowrap rounded-full bg-warning-100 px-2 py-1 text-xs font-medium text-warning-800">
+        {items.length} waiting
+      </span>
+    </Link>
+  );
+}
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -87,6 +107,8 @@ export default function Layout({
                 Lending
               </Link>
 
+              <PendingUploadsBadge />
+
               {/* Notifications */}
               <Link
                 to="/notifications"
@@ -118,6 +140,7 @@ export default function Layout({
 
             {/* Mobile menu button */}
             <div className="flex items-center space-x-2 md:hidden">
+              <PendingUploadsBadge />
               <Link
                 to="/notifications"
                 className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-2 text-neutral-700 hover:bg-neutral-100"
@@ -245,14 +268,7 @@ export default function Layout({
                     </Link>
                   ) : null}
                   <div className="border-t border-neutral-200 pt-2">
-                    <Form action="/logout" method="post">
-                      <button
-                        type="submit"
-                        className="block w-full rounded-md px-3 py-2.5 text-left text-base font-medium text-danger-600 hover:bg-danger-50"
-                      >
-                        Logout
-                      </button>
-                    </Form>
+                    <LogoutForm buttonClassName="block w-full rounded-md px-3 py-2.5 text-left text-base font-medium text-danger-600 hover:bg-danger-50" />
                   </div>
                 </>
               )}

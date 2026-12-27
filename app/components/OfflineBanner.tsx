@@ -10,8 +10,8 @@ const MESSAGES: Record<BlockedAction | "idle", string> = {
   form: "You're offline, so that wasn't sent. What you entered is still here.",
 };
 
-/** True for clicks the browser would turn into an in-app page load. */
-function isInAppLinkClick(event: MouseEvent) {
+/** The clicked link, if the browser would turn the click into an in-app load. */
+function findInAppLink(event: MouseEvent) {
   if (
     event.button !== 0 ||
     event.metaKey ||
@@ -20,25 +20,32 @@ function isInAppLinkClick(event: MouseEvent) {
     event.altKey ||
     !(event.target instanceof Element)
   ) {
-    return false;
+    return null;
   }
 
   const link = event.target.closest<HTMLAnchorElement>("a[href]");
-  if (!link || link.hasAttribute("download")) return false;
-  if (link.target && link.target !== "_self") return false;
-  if (link.origin !== window.location.origin) return false;
+  if (!link || link.hasAttribute("download")) return null;
+  if (link.target && link.target !== "_self") return null;
+  if (link.origin !== window.location.origin) return null;
 
   const isSamePageAnchor =
     link.hash !== "" &&
     link.pathname === window.location.pathname &&
     link.search === window.location.search;
-  return !isSamePageAnchor;
+  return isSamePageAnchor ? null : link;
 }
+
+/** Forms marked with this save to the device themselves while offline. */
+export const SAVES_OFFLINE_ATTRIBUTE = "data-saves-offline";
 
 /**
  * Says so when the device is offline, and stops in-app links and form submits
  * from starting. Left alone, a failed navigation replaces the current page with
  * an error screen, taking anything typed into a form with it.
+ *
+ * Adding an item is the exception. Its form marks itself as saving offline, and
+ * links to it load the page afresh, which the service worker answers with the
+ * offline page and its own add-item form.
  */
 export default function OfflineBanner() {
   const isOnline = useOnlineStatus();
@@ -57,9 +64,21 @@ export default function OfflineBanner() {
       setBlocked(action);
     }
     function onClick(event: MouseEvent) {
-      if (isInAppLinkClick(event)) block(event, "link");
+      const link = findInAppLink(event);
+      if (!link) return;
+      block(event, "link");
+      if (
+        event.defaultPrevented &&
+        link.pathname === "/items/new" &&
+        window.location.pathname !== "/items/new" &&
+        navigator.serviceWorker?.controller
+      ) {
+        window.location.assign(link.href);
+      }
     }
     function onSubmit(event: SubmitEvent) {
+      const form = event.target instanceof Element ? event.target : null;
+      if (form?.hasAttribute(SAVES_OFFLINE_ATTRIBUTE)) return;
       block(event, "form");
     }
 
@@ -76,10 +95,7 @@ export default function OfflineBanner() {
     <>
       {/* Room to scroll the end of the page clear of the fixed banner. */}
       {isOnline ? null : <div className="h-16" aria-hidden="true" />}
-      <div
-        role="status"
-        className="fixed inset-x-0 bottom-0 z-50"
-      >
+      <div role="status" className="fixed inset-x-0 bottom-0 z-50">
         {isOnline ? null : (
           <p className="bg-neutral-800 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 text-center text-sm font-medium text-white">
             {MESSAGES[blocked ?? "idle"]}

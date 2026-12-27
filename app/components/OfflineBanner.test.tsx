@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import OfflineBanner from "./OfflineBanner";
+import OfflineBanner, { SAVES_OFFLINE_ATTRIBUTE } from "./OfflineBanner";
 
 function setOnline(isOnline: boolean) {
   vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(isOnline);
@@ -56,5 +56,24 @@ describe("OfflineBanner", () => {
     fireEvent.submit(screen.getByTestId("form"));
     expect(screen.getByRole("status")).toHaveTextContent(/wasn't sent/i);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("lets forms through that save to the device", () => {
+    setOnline(false);
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <>
+        <form
+          onSubmit={onSubmit}
+          data-testid="offline-form"
+          {...{ [SAVES_OFFLINE_ATTRIBUTE]: "" }}
+        />
+        <OfflineBanner />
+      </>
+    );
+
+    fireEvent.submit(screen.getByTestId("offline-form"));
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).not.toHaveTextContent(/wasn't sent/i);
   });
 });

@@ -10,13 +10,15 @@
  * are served from the cache until the version (and so the cache name) changes.
  */
 importScripts("/sw-push.js");
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE_PREFIX = "sharestuff-static-";
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 
 const OFFLINE_URL = "/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  "/offline-store.js",
+  "/offline-add.js",
   "/favicon.svg",
   "/favicon.ico",
   "/apple-touch-icon.png",
@@ -27,6 +29,9 @@ const PRECACHE_URLS = [
 
 // Every deploy adds newly hashed bundles, so drop the oldest entries past this.
 const MAX_BUILD_ENTRIES = 200;
+
+// Items added while offline: see app/utils/offline-queue.ts.
+self.importScripts("/offline-store.js");
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -72,6 +77,21 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(precachedAsset(request, url.pathname));
   }
   // Everything else (loader data, photos, lookups) goes straight to the network.
+});
+
+// Background Sync, where supported: uploads items added offline even if the app
+// has been closed since. The app does the same itself whenever it is open.
+self.addEventListener("sync", (event) => {
+  const offline = self.ShareStuffOffline;
+  if (event.tag !== offline.SYNC_TAG) return;
+  event.waitUntil(
+    offline.syncInBackground().then((shouldRetry) => {
+      // Rejecting makes the browser fire this event again later.
+      if (shouldRetry && !event.lastChance) {
+        throw new Error("Some items could not be uploaded yet");
+      }
+    })
+  );
 });
 
 async function networkWithOfflineFallback(request) {
