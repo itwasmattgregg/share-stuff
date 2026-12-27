@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
   lendingRequest: {
     findFirst: vi.fn(),
     create: vi.fn(),
@@ -143,9 +145,10 @@ describe("requestToBorrowItem", () => {
 });
 
 describe("getAllowedLendingRequestStatusesForUpdate", () => {
-  it("allows rejecting or approving pending requests", () => {
+  it("allows approving pending requests and rejecting before pickup", () => {
     expect(getAllowedLendingRequestStatusesForUpdate("REJECTED")).toEqual([
       "PENDING",
+      "APPROVED",
     ]);
     expect(getAllowedLendingRequestStatusesForUpdate("APPROVED")).toEqual([
       "PENDING",
@@ -161,6 +164,9 @@ describe("getAllowedLendingRequestStatusesForUpdate", () => {
 
 describe("updateLendingRequestForItemOwner", () => {
   beforeEach(() => {
+    prismaMock.$transaction.mockImplementation(
+      (run: (tx: typeof prismaMock) => unknown) => run(prismaMock)
+    );
     prismaMock.item.findUnique.mockReset();
     prismaMock.lendingRequest.findUnique.mockReset();
     prismaMock.lendingRequest.update.mockReset();

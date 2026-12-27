@@ -46,10 +46,12 @@ export function getActiveBorrowerRequestForUser<
 
 export function lendingRequestStatusConfirmation({
   status,
+  previousStatus,
   requesterName,
   itemName,
 }: {
   status: LendingStatus;
+  previousStatus?: string;
   requesterName: string;
   itemName: string;
 }) {
@@ -57,6 +59,9 @@ export function lendingRequestStatusConfirmation({
     case "APPROVED":
       return `Approved ${requesterName}'s request. They've been notified that ${itemName} is ready to collect.`;
     case "REJECTED":
+      if (previousStatus === "APPROVED") {
+        return `Withdrew your approval of ${requesterName}'s request for ${itemName}.`;
+      }
       return `Declined ${requesterName}'s request for ${itemName}.`;
     case "BORROWED":
       return `${itemName} is now marked as borrowed by ${requesterName}.`;
@@ -191,8 +196,28 @@ export function parseOptionalDueDate(
   return date;
 }
 
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Due dates are calendar days stored at noon UTC. A borrowed item only counts
+ * as overdue once that day has ended in every time zone, i.e. at noon UTC the
+ * next day. Call this on the server so the client renders the same answer.
+ */
+export function isLendingRequestOverdue(
+  request: { status: string; dueDate: Date | string | null },
+  now: Date = new Date()
+) {
+  return (
+    request.status === "BORROWED" &&
+    request.dueDate !== null &&
+    now.getTime() >= new Date(request.dueDate).getTime() + DAY_IN_MS
+  );
+}
+
+/** Fixed locale and time zone so server and client render the same text. */
 export function formatDueDate(date: Date | string) {
-  return new Date(date).toLocaleDateString([], {
+  return new Date(date).toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
     year: "numeric",
