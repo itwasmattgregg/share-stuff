@@ -10,7 +10,7 @@ Remix v2 flat routes: dots in a filename become `/` in the URL, and a file nests
 - `join.tsx` - Sign up (`/join`)
 - `verify-email.tsx` - Layout; redirects people who are already logged in
 - `verify-email._index.tsx` - Request a new verification link (`/verify-email`)
-- `verify-email.$token.tsx` - Verify an email and log in (`/verify-email/:token`)
+- `verify-email.$token.tsx` - Confirm an account with its password, or set a new one, then log in (`/verify-email/:token`)
 - `forgot-password.tsx` - Request a password reset link (`/forgot-password`)
 - `reset-password.$token.tsx` - Choose a new password (`/reset-password/:token`)
 - `invite.$token.tsx` - Accept a community invite (`/invite/:token`)
@@ -71,4 +71,8 @@ All of these require the `ADMIN` or `SUPER_ADMIN` role.
 - `admin.users.tsx` - Users and roles (`/admin/users`)
 - `admin.communities.tsx` - Communities (`/admin/communities`)
 - `admin.communities_.$communityId.tsx` - One community; archive or restore it (`/admin/communities/:id`). The trailing `_` keeps it from nesting inside the list page.
+- `admin.users_.$userId.tsx` - One user; suspend or reinstate, history (`/admin/users/:id`)
+- `admin.audit.tsx` - Log of admin actions (`/admin/audit`)
 - `admin.stats.tsx` - Analytics (`/admin/stats`)
+- `items.sync.ts` - JSON endpoint that uploads items saved offline (`/items/sync`)
+- `push.subscribe.ts` - Push subscription for this device: subscribe, unsubscribe, public key (`/push/subscribe`)
