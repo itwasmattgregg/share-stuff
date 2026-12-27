@@ -5,11 +5,9 @@ import { useEffect, useState } from "react";
 
 import { createCommunityInvite } from "~/models/community-invite.server";
 import {
-  getCommunity,
-  isCommunityArchived,
-  isUserMemberOfCommunity,
-  isUserOwnerOfCommunity,
-} from "~/models/community.server";
+  getCommunityForViewer,
+  requireActiveCommunityMember,
+} from "~/models/community-access.server";
 import { requireUserId } from "~/session.server";
 import { formatLendingRequestDateTime } from "~/utils";
 
@@ -21,16 +19,13 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Community not found", { status: 404 });
   }
 
-  const community = await getCommunity({ id: communityId });
+  const viewer = await getCommunityForViewer({ userId, communityId });
 
-  if (!community) {
+  if (!viewer) {
     throw new Response("Community not found", { status: 404 });
   }
 
-  const isMember = await isUserMemberOfCommunity({ userId, communityId });
-  const isOwner = await isUserOwnerOfCommunity({ userId, communityId });
-
-  return json({ community, isMember, isOwner });
+  return json(viewer);
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -41,15 +36,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     throw new Response("Community not found", { status: 404 });
   }
 
-  const isMember = await isUserMemberOfCommunity({ userId, communityId });
-
-  if (!isMember) {
-    throw new Response("Unauthorized", { status: 403 });
-  }
-
-  if (await isCommunityArchived({ id: communityId })) {
-    throw new Response("This community has been archived", { status: 400 });
-  }
+  await requireActiveCommunityMember({ userId, communityId });
 
   const invite = await createCommunityInvite({
     communityId,

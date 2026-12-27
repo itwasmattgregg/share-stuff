@@ -4,6 +4,7 @@ import { Link, useLoaderData } from "@remix-run/react";
 
 import ItemPhoto from "~/components/ItemPhoto";
 import TagPills from "~/components/TagPills";
+import { requireActiveCommunityMember } from "~/models/community-access.server";
 import { getItemsByTagSlug } from "~/models/tag.server";
 import { requireUserId } from "~/session.server";
 
@@ -17,6 +18,10 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   const url = new URL(request.url);
   const communityId = url.searchParams.get("communityId") || undefined;
+
+  if (communityId) {
+    await requireActiveCommunityMember({ userId, communityId });
+  }
 
   const { tag, items } = await getItemsByTagSlug({
     slug: tagSlug,
@@ -71,7 +76,7 @@ export default function TagDetailPage() {
               />
               <h2 className="text-lg font-semibold text-neutral-900">{item.name}</h2>
               <p className="mt-1 text-sm text-neutral-600">
-                by {item.owner.name || item.owner.email}
+                by {item.owner.name}
               </p>
               {item.description ? (
                 <p className="mt-2 text-sm text-neutral-600 line-clamp-2">

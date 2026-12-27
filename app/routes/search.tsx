@@ -111,7 +111,7 @@ export default function SearchPage() {
                       {item.name}
                     </h3>
                     <p className="mt-1 text-sm text-neutral-600">
-                      by {item.owner.name || item.owner.email}
+                      by {item.owner.name}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {item.visibleCommunities.map((community) => (
