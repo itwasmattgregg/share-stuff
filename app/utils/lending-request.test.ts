@@ -5,10 +5,13 @@ import {
   getBorrowerRequestStatusLabel,
   getItemLendingDisplay,
   getPendingRequestsOldestFirst,
+  getQueueBlockedReason,
   getQueuePositionForUser,
   formatDueDate,
   isLendingRequestOverdue,
+  itemLendingBadgeClassName,
   lendingRequestStatusConfirmation,
+  ownerHoldConfirmation,
   parseOptionalDueDate,
 } from "./lending-request";
 
@@ -220,5 +223,64 @@ describe("isLendingRequestOverdue", () => {
 describe("formatDueDate", () => {
   it("formats the stored calendar day in UTC", () => {
     expect(formatDueDate("2025-06-15T00:00:00.000Z")).toBe("Jun 15, 2025");
+  });
+});
+
+describe("queue order ties", () => {
+  it("falls back to the id when requests were made at the same moment", () => {
+    const createdAt = "2024-01-01T00:00:00.000Z";
+    const ordered = getPendingRequestsOldestFirst([
+      { id: "b", status: "PENDING", createdAt },
+      { id: "a", status: "PENDING", createdAt },
+    ]);
+
+    expect(ordered.map((request) => request.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("owner hold", () => {
+  it("has its own label and tone, even with people waiting", () => {
+    const display = getItemLendingDisplay(
+      [{ status: "PENDING" }],
+      false,
+      null,
+      true
+    );
+
+    expect(display).toEqual({
+      label: "Not available right now",
+      tone: "held",
+      pendingCount: 1,
+    });
+    expect(itemLendingBadgeClassName(display.tone)).toMatch(/neutral/);
+  });
+
+  it("shows a current loan ahead of the hold", () => {
+    for (const status of ["APPROVED", "BORROWED"]) {
+      expect(
+        getItemLendingDisplay([{ status }], false, null, true).tone
+      ).not.toBe("held");
+    }
+  });
+
+  it("explains why the queue is blocked", () => {
+    expect(
+      getQueueBlockedReason({ hasHolder: false, ownerUnavailable: false })
+    ).toBeNull();
+    expect(
+      getQueueBlockedReason({ hasHolder: false, ownerUnavailable: true })
+    ).toMatch(/not lending this item/i);
+    expect(
+      getQueueBlockedReason({ hasHolder: true, ownerUnavailable: true })
+    ).toMatch(/checked out, ready for pickup, or borrowed/i);
+  });
+
+  it("confirms when the hold takes effect", () => {
+    const confirm = (ownerUnavailable: boolean, hasHolder: boolean) =>
+      ownerHoldConfirmation({ ownerUnavailable, hasHolder, itemName: "Saw" });
+
+    expect(confirm(true, false)).toMatch(/off the shelf/i);
+    expect(confirm(true, true)).toMatch(/after the current loan ends/i);
+    expect(confirm(false, false)).toMatch(/lending Saw again/i);
   });
 });

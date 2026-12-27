@@ -11,6 +11,7 @@ const mockItem = {
   category: "Books",
   condition: "Good",
   isAvailable: false,
+  ownerUnavailable: false,
   checkedOutTo: null,
   checkedOutAt: null,
   ownerId: "owner-1",
@@ -82,6 +83,9 @@ describe("item detail route", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^approve$/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^reject$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: /not lending this right now/i })
+    ).not.toBeChecked();
     expect(screen.getByText(/queue \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/#1 queue user/i)).toBeInTheDocument();
     expect(screen.getByText(/currently borrowed by borrower/i)).toBeInTheDocument();

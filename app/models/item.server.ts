@@ -24,6 +24,18 @@ export {
 
 export type { Item, LendingRequest };
 
+/**
+ * A lending change the app's rules refuse for now. The message is written for
+ * the person who tried it, so routes can show it as is.
+ */
+export class LendingBlockedError extends Error {}
+
+/** Queue order: first come, first served, with the id settling ties. */
+const queueOrder: Prisma.LendingRequestOrderByWithRelationInput[] = [
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
 export function communityItemOwnerFilter(communityId: string) {
   return {
     owner: {
@@ -150,7 +162,7 @@ export async function getItem({ id }: { id: string }) {
             select: { id: true, email: true, name: true },
           },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: queueOrder,
       },
       ...itemTagsInclude,
     },
@@ -161,6 +173,7 @@ export async function getItem({ id }: { id: string }) {
 const viewerLendingRequestsSelect = {
   where: { status: { in: ACTIVE_BORROWER_REQUEST_STATUSES } },
   select: { requesterId: true, status: true, createdAt: true },
+  orderBy: queueOrder,
 };
 
 /** A label other members can see without exposing the full email address. */
@@ -177,7 +190,8 @@ export function getMemberDisplayName({
 /**
  * Shapes an item for community, search and tag pages. Members may see that an
  * item is requested or borrowed but not by whom, so everyone else's requests
- * lose their requester and an out-of-band checkout loses its name. The result
+ * lose their requester and an out-of-band checkout loses its name. When the
+ * owner isn't lending the item they see only that. The result
  * still works with the helpers in `~/utils/lending-request`.
  */
 export function toViewerItem<TItemTag>(
@@ -191,6 +205,7 @@ export function toViewerItem<TItemTag>(
     | "photoKey"
     | "photoUrl"
     | "isAvailable"
+    | "ownerUnavailable"
     | "checkedOutTo"
     | "ownerId"
   > & {
@@ -212,6 +227,7 @@ export function toViewerItem<TItemTag>(
     photoKey: item.photoKey,
     photoUrl: item.photoUrl,
     isAvailable: item.isAvailable,
+    ownerUnavailable: item.ownerUnavailable,
     checkedOutTo: item.checkedOutTo?.trim() ? "Someone" : null,
     ownerId: item.ownerId,
     owner: { id: item.owner.id, name: getMemberDisplayName(item.owner) },
@@ -441,7 +457,6 @@ export async function updateItem({
   description,
   category,
   condition,
-  isAvailable,
   photoKey,
   photoUrl,
 }: {
@@ -450,7 +465,6 @@ export async function updateItem({
   description?: string;
   category?: string;
   condition?: string;
-  isAvailable?: boolean;
   photoKey?: string | null;
   photoUrl?: string | null;
 }) {
@@ -461,7 +475,6 @@ export async function updateItem({
       description,
       category,
       condition,
-      isAvailable,
       photoKey,
       photoUrl,
     },
@@ -546,7 +559,7 @@ export async function requestToBorrowItem({
   // Get the item to find the owner
   const item = await prisma.item.findUnique({
     where: { id: itemId },
-    select: { ownerId: true },
+    select: { ownerId: true, ownerUnavailable: true },
   });
 
   if (!item) {
@@ -563,6 +576,10 @@ export async function requestToBorrowItem({
 
   if (sharedCount === 0) {
     throw new Error("You do not share a community with this item's owner");
+  }
+
+  if (item.ownerUnavailable) {
+    throw new LendingBlockedError("This item is not available right now.");
   }
 
   const request = await prisma.lendingRequest.create({
@@ -582,7 +599,8 @@ export async function requestToBorrowItem({
 
 /**
  * An item is Available only when nobody is pending, approved, or borrowing it,
- * and the owner has not manually checked it out to someone outside the system.
+ * the owner has not manually checked it out to someone outside the system, and
+ * the owner has not taken it off the shelf.
  * Pending requests keep it off the shelf so later borrowers join the queue.
  */
 export async function syncItemAvailability(
@@ -598,7 +616,7 @@ export async function syncItemAvailability(
     }),
     db.item.findUnique({
       where: { id: itemId },
-      select: { checkedOutTo: true },
+      select: { checkedOutTo: true, ownerUnavailable: true },
     }),
   ]);
 
@@ -606,7 +624,74 @@ export async function syncItemAvailability(
 
   return db.item.update({
     where: { id: itemId },
-    data: { isAvailable: blockingCount === 0 && !isManuallyCheckedOut },
+    data: {
+      isAvailable:
+        blockingCount === 0 && !isManuallyCheckedOut && !item?.ownerUnavailable,
+    },
+  });
+}
+
+/**
+ * Owner takes an item off the shelf, or puts it back. It can be set during a
+ * loan: it only stops new requests and approvals, so an approved or borrowed
+ * request carries on. When `lifted` is true the caller should follow up with
+ * `notifyNextInQueue`.
+ */
+export async function setItemOwnerUnavailable({
+  userId,
+  itemId,
+  ownerUnavailable,
+}: {
+  userId: string;
+  itemId: string;
+  ownerUnavailable: boolean;
+}) {
+  return prisma.$transaction(async (tx) => {
+    // Takes the write lock first; see updateLendingRequestStatus.
+    await tx.$executeRaw`UPDATE "Item" SET "isAvailable" = "isAvailable" WHERE "id" = ${itemId}`;
+
+    // Scoped to a real change, so of two identical submits only one lifts the
+    // hold.
+    const { count } = await tx.item.updateMany({
+      where: {
+        id: itemId,
+        ownerId: userId,
+        ownerUnavailable: !ownerUnavailable,
+      },
+      data: { ownerUnavailable },
+    });
+
+    const item = await tx.item.findUnique({
+      where: { id: itemId },
+      select: {
+        name: true,
+        ownerId: true,
+        checkedOutTo: true,
+        lendingRequests: {
+          where: { status: { in: HOLDER_LENDING_STATUSES } },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+
+    if (!item) {
+      throw new Error("Item not found");
+    }
+
+    if (item.ownerId !== userId) {
+      throw new Error("Unauthorized");
+    }
+
+    await syncItemAvailability(itemId, tx);
+
+    return {
+      name: item.name,
+      changed: count > 0,
+      lifted: count > 0 && !ownerUnavailable,
+      hasHolder:
+        item.lendingRequests.length > 0 || Boolean(item.checkedOutTo?.trim()),
+    };
   });
 }
 
@@ -741,12 +826,14 @@ export async function getLendingRequestsForUser({
           id: true,
           name: true,
           description: true,
+          ownerUnavailable: true,
           lendingRequests: {
             select: {
               requesterId: true,
               status: true,
               createdAt: true,
             },
+            orderBy: queueOrder,
           },
         },
       },
@@ -759,7 +846,8 @@ export async function getLendingRequestsForUser({
  * Applies a status transition and resyncs availability atomically. The no-op
  * write comes first because it takes SQLite's write lock: concurrent changes
  * then queue up behind it instead of failing when a read turns into a write,
- * and two approvals for the same item can't both see it as free.
+ * and two approvals for the same item can't both see it as free. Approvals are
+ * first come, first served: owners skip someone by declining their request.
  */
 export async function updateLendingRequestStatus({
   requestId,
@@ -794,7 +882,7 @@ export async function updateLendingRequestStatus({
     if (status === "APPROVED") {
       const item = await tx.item.findUnique({
         where: { id: itemId },
-        select: { checkedOutTo: true },
+        select: { checkedOutTo: true, ownerUnavailable: true },
       });
 
       if (item?.checkedOutTo?.trim()) {
@@ -814,6 +902,24 @@ export async function updateLendingRequestStatus({
       if (existingHolder) {
         throw new Error(
           "Another request is already approved or borrowed for this item"
+        );
+      }
+
+      if (item?.ownerUnavailable) {
+        throw new LendingBlockedError(
+          "You're not lending this item right now. Turn lending back on before approving a request."
+        );
+      }
+
+      const firstInLine = await tx.lendingRequest.findFirst({
+        where: { itemId, status: "PENDING" },
+        orderBy: queueOrder,
+        select: { id: true },
+      });
+
+      if (firstInLine?.id !== requestId) {
+        throw new LendingBlockedError(
+          "Requests are first come, first served. Approve or decline #1 first."
         );
       }
     }
@@ -1030,7 +1136,8 @@ export async function cancelLendingRequest({
 /**
  * When nobody holds the item any more, tells the oldest pending requester they
  * are next and reminds the owner that someone is waiting. Does nothing while
- * the item is still held or when the queue is empty.
+ * the item is still held, while the owner isn't lending it, or when the queue
+ * is empty.
  */
 export async function notifyNextInQueue({
   itemId,
@@ -1048,15 +1155,16 @@ export async function notifyNextInQueue({
       name: true,
       ownerId: true,
       checkedOutTo: true,
+      ownerUnavailable: true,
       lendingRequests: {
         where: { status: { in: ACTIVE_BORROWER_REQUEST_STATUSES } },
         include: { requester: { select: { name: true, email: true } } },
-        orderBy: { createdAt: "asc" },
+        orderBy: queueOrder,
       },
     },
   });
 
-  if (!item || item.checkedOutTo?.trim()) {
+  if (!item || item.checkedOutTo?.trim() || item.ownerUnavailable) {
     return;
   }
 

@@ -12,6 +12,7 @@ const mockItem = {
   condition: "Good",
   photoKey: null,
   isAvailable: true,
+  ownerUnavailable: false,
   ownerId: "user-1",
   createdAt: new Date("2024-01-01"),
   updatedAt: new Date("2024-01-01"),
@@ -95,5 +96,22 @@ describe("item edit route", () => {
     expect(
       screen.getByText(/clear the lending queue before deleting/i)
     ).toBeInTheDocument();
+  });
+
+  it("offers the hold and says a current loan is unaffected", () => {
+    mockItem.lendingRequests = [{ status: "BORROWED" }];
+
+    render(
+      <MemoryRouter>
+        <EditItemPage />
+      </MemoryRouter>
+    );
+
+    const hold = screen.getByRole("checkbox", {
+      name: /not lending this right now/i,
+    });
+    expect(hold).toBeEnabled();
+    expect(hold).not.toBeChecked();
+    expect(screen.getByText(/takes effect once it ends/i)).toBeInTheDocument();
   });
 });

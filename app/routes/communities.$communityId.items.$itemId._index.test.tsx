@@ -64,6 +64,27 @@ describe("community item detail route", () => {
     expect(screen.queryByRole("link", { name: /manage item/i })).not.toBeInTheDocument();
   });
 
+  it("offers no request or queue button while the owner isn't lending", () => {
+    mockUseLoaderData.mockReturnValue({
+      item: { ...baseItem, isAvailable: false, ownerUnavailable: true },
+      communityId: "community-1",
+      userId: "borrower-1",
+      isOwner: false,
+    });
+
+    render(
+      <MemoryRouter>
+        <CommunityItemDetailPage />
+      </MemoryRouter>
+    );
+
+    // The status badge and the disabled action.
+    expect(screen.getAllByText("Not available right now")).toHaveLength(2);
+    expect(
+      screen.queryByRole("link", { name: /request|join queue/i })
+    ).not.toBeInTheDocument();
+  });
+
   it("shows owner management links instead of a borrow request", () => {
     mockUseLoaderData.mockReturnValue({
       item: baseItem,

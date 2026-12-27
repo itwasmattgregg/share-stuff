@@ -52,7 +52,8 @@ export default function CommunityItemDetailPage() {
   const display = getItemLendingDisplay(
     item.lendingRequests,
     item.isAvailable,
-    item.checkedOutTo
+    item.checkedOutTo,
+    item.ownerUnavailable
   );
 
   return (
@@ -158,6 +159,7 @@ export default function CommunityItemDetailPage() {
               ownerId={item.ownerId}
               userId={userId}
               isAvailable={display.tone === "available"}
+              ownerUnavailable={item.ownerUnavailable}
               lendingRequests={item.lendingRequests}
               className="flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-4 py-3 text-base font-medium shadow-md transition-colors min-h-[44px]"
             />

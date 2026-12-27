@@ -5,7 +5,13 @@ import { useEffect, useRef } from "react";
 
 import ItemPhotoField from "~/components/ItemPhotoField";
 import TagInput from "~/components/TagInput";
-import { deleteItem, getItem, updateItem } from "~/models/item.server";
+import {
+  deleteItem,
+  getItem,
+  notifyNextInQueue,
+  setItemOwnerUnavailable,
+  updateItem,
+} from "~/models/item.server";
 import { syncItemTags } from "~/models/tag.server";
 import { isStorageConfigured } from "~/models/storage.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
@@ -14,6 +20,8 @@ import { ITEM_CATEGORIES, ITEM_CONDITIONS } from "~/utils/item-form";
 import { applyItemPhotoChanges } from "~/utils/item-photo.server";
 import { normalizeExternalPhotoUrl } from "~/utils/item-photo-url";
 import {
+  HOLDER_LENDING_STATUSES,
+  ownerHoldConfirmation,
   UNAVAILABLE_LENDING_STATUSES,
   type LendingStatus,
 } from "~/utils/lending-request";
@@ -118,14 +126,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const description = formData.get("description");
   const category = formData.get("category");
   const condition = formData.get("condition");
-  const isAvailableSubmitted = formData.get("isAvailable") === "true";
-  const availabilityLocked = itemHasActiveLendingQueue(
-    item.lendingRequests,
-    item.checkedOutTo
-  );
-  const isAvailable = availabilityLocked
-    ? item.isAvailable
-    : isAvailableSubmitted;
+  const ownerUnavailable = formData.get("ownerUnavailable") === "true";
   const photo = formData.get("photo");
   const removePhoto = formData.get("removePhoto") === "true";
   const photoUrl = normalizeExternalPhotoUrl(formData.get("photoUrl"));
@@ -166,7 +167,6 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     description: typeof description === "string" ? description : undefined,
     category: typeof category === "string" ? category : undefined,
     condition: typeof condition === "string" ? condition : undefined,
-    isAvailable,
     photoUrl,
     ...(photoResult.photoKey !== undefined
       ? { photoKey: photoResult.photoKey }
@@ -175,10 +175,27 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
 
   await syncItemTags(itemId, tagNames);
 
+  const hold = await setItemOwnerUnavailable({
+    userId,
+    itemId,
+    ownerUnavailable,
+  });
+  if (hold.lifted) {
+    await notifyNextInQueue({ itemId, ownerLink: `/items/${itemId}` });
+  }
+
   return redirectWithFlash(
     request,
     `/items/${itemId}`,
-    successFlash("Changes saved.")
+    successFlash(
+      hold.changed
+        ? `Changes saved. ${ownerHoldConfirmation({
+            ownerUnavailable,
+            hasHolder: hold.hasHolder,
+            itemName: name,
+          })}`
+        : "Changes saved."
+    )
   );
 };
 
@@ -197,10 +214,15 @@ export default function EditItemPage() {
 
   const categories = ITEM_CATEGORIES;
   const conditions = ITEM_CONDITIONS;
-  const availabilityLocked = itemHasActiveLendingQueue(
+  const hasActiveQueue = itemHasActiveLendingQueue(
     item.lendingRequests,
     item.checkedOutTo
   );
+  const hasHolder =
+    Boolean(item.checkedOutTo?.trim()) ||
+    item.lendingRequests.some((request) =>
+      HOLDER_LENDING_STATUSES.includes(request.status as LendingStatus)
+    );
 
   return (
     <div className="max-w-2xl">
@@ -329,26 +351,27 @@ export default function EditItemPage() {
         )}
 
         <div>
-          <label className="flex items-center">
+          <label htmlFor="ownerUnavailable" className="flex items-center">
             <input
+              id="ownerUnavailable"
               type="checkbox"
-              name="isAvailable"
+              name="ownerUnavailable"
               value="true"
-              defaultChecked={item.isAvailable}
-              disabled={availabilityLocked}
-              className="rounded border-gray-300 text-success-600 shadow-sm focus:border-success-300 focus:ring focus:ring-success-200 focus:ring-opacity-50 disabled:cursor-not-allowed disabled:opacity-50"
+              defaultChecked={item.ownerUnavailable}
+              aria-describedby="ownerUnavailable-help"
+              className="rounded border-gray-300 text-success-600 shadow-sm focus:border-success-300 focus:ring focus:ring-success-200 focus:ring-opacity-50"
             />
             <span className="ml-2 text-sm text-gray-700">
-              Item is available for lending
+              Not lending this right now
             </span>
           </label>
-          {availabilityLocked ? (
-            <p className="mt-2 text-sm text-gray-500">
-              {item.checkedOutTo?.trim()
-                ? `Availability is locked while this item is checked out to ${item.checkedOutTo}. Mark it returned from the item page first.`
-                : "Availability is driven by the lending queue until pending, ready-for-pickup, and borrowed requests are cleared."}
-            </p>
-          ) : null}
+          <p className="mt-2 text-sm text-gray-500" id="ownerUnavailable-help">
+            Nobody can request or be approved for this item until you untick
+            this. Anyone already waiting keeps their place in line.
+            {hasHolder
+              ? " The current loan isn't affected; this takes effect once it ends."
+              : null}
+          </p>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:justify-end gap-3">
@@ -372,7 +395,7 @@ export default function EditItemPage() {
 
       <div className="mt-10 rounded-lg border border-danger-200 bg-white p-6">
         <h3 className="text-lg font-semibold text-danger-800">Delete item</h3>
-        {availabilityLocked ? (
+        {hasActiveQueue ? (
           <p className="mt-2 text-sm text-gray-600">
             {item.checkedOutTo?.trim()
               ? `This item is checked out to ${item.checkedOutTo}. Mark it returned from the item page before deleting it.`
@@ -387,7 +410,7 @@ export default function EditItemPage() {
           <input type="hidden" name="intent" value="delete" />
           <button
             type="submit"
-            disabled={availabilityLocked || isDeleting || isSubmittingUpdate}
+            disabled={hasActiveQueue || isDeleting || isSubmittingUpdate}
             className={submitButtonClassName(
               "w-full sm:w-auto rounded-md bg-danger-600 px-6 py-3 text-base font-medium text-white hover:bg-danger-700 min-h-[44px] disabled:hover:bg-danger-600"
             )}

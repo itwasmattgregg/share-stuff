@@ -240,7 +240,14 @@ export default function LendingDashboardPage() {
                             </p>
                             {queue ? (
                               <p className="mt-1 text-sm text-neutral-600">
-                                Queue position #{queue.position} of {queue.total}
+                                Queue position #{queue.position} of {queue.total}{" "}
+                                (first come, first served)
+                              </p>
+                            ) : null}
+                            {queue && request.item.ownerUnavailable ? (
+                              <p className="mt-1 text-sm text-neutral-600">
+                                This item is not available right now. You'll
+                                keep your place in line.
                               </p>
                             ) : null}
                             <DueDateText request={request} />
