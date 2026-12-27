@@ -9,6 +9,7 @@
  * Bump VERSION whenever offline.html or one of the PRECACHE_URLS changes: those
  * are served from the cache until the version (and so the cache name) changes.
  */
+importScripts("/sw-push.js");
 const VERSION = "v1";
 const CACHE_PREFIX = "sharestuff-static-";
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;

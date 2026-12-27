@@ -50,7 +50,7 @@ Get a free TMDB API key from [themoviedb.org/settings/api](https://www.themovied
 
 ### Public origin (`APP_ORIGIN`)
 
-Links in verification and password reset emails are built from `APP_ORIGIN`, never from the incoming request, so a forged `Host` header can't redirect them. `fly.toml` sets it to `https://share-stuff.com`.
+Links in verification, password reset and notification emails are built from `APP_ORIGIN`, never from the incoming request, so a forged `Host` header can't redirect them. `fly.toml` sets it to `https://share-stuff.com`.
 
 Any app deployed from the same `fly.toml` under a different hostname, including staging, must override it. A Fly secret takes precedence over `[env]`:
 
@@ -85,7 +85,7 @@ fly secrets set TURNSTILE_SECRET="your-turnstile-secret"
 
 ### Email (Resend)
 
-ShareStuff sends transactional email for **signup verification** and **password reset**. The app uses [Resend](https://resend.com) via SMTP (no extra npm packages).
+ShareStuff sends transactional email for **signup verification**, **password reset** and **notifications** (borrow requests, approvals, returns and so on). The app uses [Resend](https://resend.com) via SMTP (no extra npm packages).
 
 #### 1. Create a Resend account
 
@@ -139,6 +139,44 @@ fly secrets set \
 ```
 
 Use port `465` with `SMTP_SECURE="true"` only if port 587 is blocked by your host.
+
+#### Notification emails
+
+These use the same Resend or SMTP settings; there is nothing extra to configure. They go to every user with a verified address who hasn't turned them off under **Profile → Notifications**.
+
+- Links use `APP_ORIGIN`. If it is empty, notification emails are sent without links.
+- They add to your email volume, so check your Resend plan's daily and monthly limits.
+- Delivery runs in the background and is not retried. Failures are logged with `[notifications]`, and the in-app notification is always kept.
+- A staging app running on a copy of production data emails real people. Leave `RESEND_API_KEY` and `SMTP_HOST` unset there.
+
+### Push notifications (optional)
+
+Push is off until all three `VAPID_*` values are set. Until then the option is hidden from the profile page and nothing is sent.
+
+1. Generate a key pair. Do this once per app, and use a separate pair for staging:
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+2. Set the values:
+
+| Variable | Secret? | Value |
+| --- | --- | --- |
+| `VAPID_PUBLIC_KEY` | No, browsers receive it. Can go in `fly.toml` under `[env]` | The generated public key |
+| `VAPID_PRIVATE_KEY` | **Yes**, never commit it | The generated private key |
+| `VAPID_SUBJECT` | No | `mailto:` address the push services can contact |
+
+```bash
+fly secrets set \
+  VAPID_PUBLIC_KEY="your-public-key" \
+  VAPID_PRIVATE_KEY="your-private-key" \
+  VAPID_SUBJECT="mailto:you@yourdomain.com"
+```
+
+3. Open **Profile → Notifications**, choose **Enable push notifications on this device**, and have someone request one of your items.
+
+Keep the key pair: replacing it stops push on every device until each person enables it again. On iPhone and iPad, push needs iOS 16.4 or later and ShareStuff added to the Home Screen. Failures are logged with `[push]`.
 
 ### Deployment
 

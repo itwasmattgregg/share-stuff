@@ -50,6 +50,10 @@ function getTransport() {
             pass: config.pass,
           }
         : undefined,
+    // Nodemailer waits minutes by default, which would hold up queued emails.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
   });
 }
 
@@ -58,6 +62,7 @@ export async function sendEmail({ to, subject, text, html }: SendEmailArgs) {
   const transport = getTransport();
 
   if (!transport) {
+    if (process.env.NODE_ENV === "test") return;
     console.info(`[email] To: ${to}\nSubject: ${subject}\n${text}`);
     return;
   }
