@@ -6,12 +6,28 @@
 
 import { PassThrough } from "node:stream";
 
-import type { EntryContext } from "@remix-run/node";
+import type { EntryContext, HandleDataRequestFunction } from "@remix-run/node";
 import { RemixServer } from "@remix-run/react";
 import isbot from "isbot";
 import { renderToPipeableStream } from "react-dom/server";
 
 const ABORT_DELAY = 5_000;
+
+/**
+ * Pages and loader data are about whoever is logged in, and devices get shared,
+ * so browsers must not keep a copy that could reappear after logging out.
+ * Routes can opt out by setting their own Cache-Control.
+ */
+function preventCachingByDefault(headers: Headers) {
+  if (!headers.has("Cache-Control")) {
+    headers.set("Cache-Control", "private, no-store");
+  }
+}
+
+export const handleDataRequest: HandleDataRequestFunction = (response) => {
+  preventCachingByDefault(response.headers);
+  return response;
+};
 
 export default function handleRequest(
   request: Request,
@@ -19,6 +35,8 @@ export default function handleRequest(
   responseHeaders: Headers,
   remixContext: EntryContext
 ) {
+  preventCachingByDefault(responseHeaders);
+
   return isbot(request.headers.get("user-agent"))
     ? handleBotRequest(
         request,
