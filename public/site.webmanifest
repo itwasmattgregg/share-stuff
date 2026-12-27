@@ -1,11 +1,15 @@
 {
+  "id": "/",
   "name": "ShareStuff",
   "short_name": "ShareStuff",
   "description": "Private library communities for the people you trust.",
-  "start_url": "/",
+  "lang": "en",
+  "start_url": "/communities",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#fafaf9",
   "theme_color": "#2563eb",
+  "categories": ["lifestyle", "social", "utilities"],
   "icons": [
     {
       "src": "/favicon.svg",
@@ -21,6 +25,28 @@
       "src": "/icon-512.png",
       "type": "image/png",
       "sizes": "512x512"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Add item",
+      "url": "/items/new",
+      "icons": [
+        { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" }
+      ]
+    },
+    {
+      "name": "Lending",
+      "url": "/lending",
+      "icons": [
+        { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" }
+      ]
     }
   ]
 }

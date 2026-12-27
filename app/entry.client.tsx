@@ -16,3 +16,22 @@ startTransition(() => {
     </StrictMode>
   );
 });
+
+if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
+  const registerServiceWorker = () => {
+    navigator.serviceWorker
+      // public/ is served with max-age=3600; "none" keeps the browser's HTTP
+      // cache out of update checks so a new worker is picked up straight away.
+      .register("/sw.js", { updateViaCache: "none" })
+      .catch((error) => {
+        console.error("Service worker registration failed", error);
+      });
+  };
+
+  // Wait for load so precaching doesn't compete with the page itself.
+  if (document.readyState === "complete") {
+    registerServiceWorker();
+  } else {
+    window.addEventListener("load", registerServiceWorker, { once: true });
+  }
+}

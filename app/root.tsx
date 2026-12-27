@@ -13,10 +13,16 @@ import {
 } from "@remix-run/react";
 
 import ErrorPage from "~/components/ErrorPage";
+import NetworkErrorPage from "~/components/NetworkErrorPage";
+import OfflineBanner from "~/components/OfflineBanner";
 import { getUser, takeFlashMessage } from "~/session.server";
 import { getUnreadNotificationCount } from "~/models/notification.server";
 import stylesheet from "~/tailwind.css";
-import { UNEXPECTED_ERROR_COPY, routeErrorCopy } from "~/utils/error-copy";
+import {
+  UNEXPECTED_ERROR_COPY,
+  isNetworkError,
+  routeErrorCopy,
+} from "~/utils/error-copy";
 
 export const links: LinksFunction = () => [
   { rel: "stylesheet", href: stylesheet },
@@ -52,6 +58,9 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
   const socialImageUrl = data?.socialImageUrl ?? `${requestUrl}/og-image.png`;
 
   return [
+    // For routes without their own title: an installed app shows it in the
+    // window title bar and the app switcher.
+    { title: "ShareStuff" },
     { property: "og:type", content: "website" },
     { property: "og:url", content: requestUrl },
     {
@@ -86,13 +95,21 @@ function Document({ children }: { children: React.ReactNode }) {
     <html lang="en" className="h-full">
       <head>
         <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta
+          name="viewport"
+          content="width=device-width,initial-scale=1,viewport-fit=cover"
+        />
         <meta name="theme-color" content="#2563eb" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+        <meta name="apple-mobile-web-app-title" content="ShareStuff" />
         <Meta />
         <Links />
       </head>
       <body className="h-full">
         {children}
+        <OfflineBanner />
         <ScrollRestoration />
         <Scripts />
         <LiveReload />
@@ -111,6 +128,15 @@ export default function App() {
 
 export function ErrorBoundary() {
   const error = useRouteError();
+
+  if (isNetworkError(error)) {
+    return (
+      <Document>
+        <NetworkErrorPage />
+      </Document>
+    );
+  }
+
   const copy = isRouteErrorResponse(error)
     ? routeErrorCopy(error.status)
     : UNEXPECTED_ERROR_COPY;

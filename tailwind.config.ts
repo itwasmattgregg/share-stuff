@@ -1,10 +1,17 @@
 import type { Config } from "tailwindcss";
 import colors from "tailwindcss/colors";
+import plugin from "tailwindcss/plugin";
 
 export default {
   content: ["./app/**/*.{js,jsx,ts,tsx}"],
   theme: {
     extend: {
+      minHeight: {
+        // Leaves room for the safe-area padding on <body>, so a full-height page
+        // doesn't scroll by the size of the notch and home indicator.
+        screen:
+          "calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))",
+      },
       colors: {
         // Brand blue from the marketing page (Tailwind blue scale)
         primary: colors.blue,
@@ -33,5 +40,10 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // Finger-sized targets on touch devices without changing the desktop look.
+    plugin(({ addVariant }) => {
+      addVariant("touch", "@media (pointer: coarse)");
+    }),
+  ],
 } satisfies Config;

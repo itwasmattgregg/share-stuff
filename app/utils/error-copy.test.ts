@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { UNEXPECTED_ERROR_COPY, routeErrorCopy } from "./error-copy";
+import { UNEXPECTED_ERROR_COPY, isNetworkError, routeErrorCopy } from "./error-copy";
 
 describe("routeErrorCopy", () => {
   it("explains a missing page without exposing framework internals", () => {
@@ -28,5 +28,21 @@ describe("routeErrorCopy", () => {
 
     expect(copy.title).toBe(UNEXPECTED_ERROR_COPY.title);
     expect(copy.detail).toBe("Error 500");
+  });
+});
+
+describe("isNetworkError", () => {
+  it.each([
+    "Failed to fetch",
+    "Load failed",
+    "NetworkError when attempting to fetch resource.",
+  ])("recognises a request that never got a response: %s", (message) => {
+    expect(isNetworkError(new TypeError(message))).toBe(true);
+  });
+
+  it("does not blame the connection for ordinary bugs", () => {
+    expect(isNetworkError(new TypeError("x is not a function"))).toBe(false);
+    expect(isNetworkError(new Error("Failed to fetch"))).toBe(false);
+    expect(isNetworkError(undefined)).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import { useState } from "react";
 import ShareStuffLogo from "~/components/ShareStuffLogo";
 import FlashBanner from "~/components/FlashBanner";
 import GlobalSearchBar from "~/components/GlobalSearchBar";
+import StandaloneBackButton from "~/components/StandaloneBackButton";
 import UserMenu from "~/components/UserMenu";
 import type { FlashMessage } from "~/utils/flash";
 import { useOptionalUser, useMatchesData } from "~/utils";
@@ -43,9 +44,10 @@ export default function Layout({
           <div className="flex h-16 items-center justify-between">
             {/* Logo - Always on the left */}
             <div className="flex flex-shrink-0 items-center">
+              <StandaloneBackButton />
               <Link
                 to="/communities"
-                className="text-primary-600 hover:text-primary-700"
+                className="flex min-h-[44px] items-center text-primary-600 hover:text-primary-700"
                 aria-label="ShareStuff home"
               >
                 <ShareStuffLogo />
@@ -119,6 +121,7 @@ export default function Layout({
               <Link
                 to="/notifications"
                 className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-2 text-neutral-700 hover:bg-neutral-100"
+                aria-label="Notifications"
               >
                 <svg
                   className="h-6 w-6"
@@ -144,6 +147,7 @@ export default function Layout({
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-2 text-neutral-700 hover:bg-neutral-100"
                 aria-label="Toggle menu"
+                aria-expanded={mobileMenuOpen}
               >
                 <svg
                   className="h-6 w-6"
@@ -183,35 +187,35 @@ export default function Layout({
               )}
               <Link
                 to="/communities"
-                className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 Communities
               </Link>
               <Link
                 to="/tags"
-                className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 Explore Tags
               </Link>
               <Link
                 to="/items"
-                className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 My Items
               </Link>
               <Link
                 to="/lending"
-                className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 Lending
               </Link>
               <Link
                 to="/notifications"
-                className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 Notifications
@@ -226,7 +230,7 @@ export default function Layout({
                   <div className="my-1 border-t border-neutral-200" />
                   <Link
                     to="/profile"
-                    className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                    className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                     onClick={() => setMobileMenuOpen(false)}
                   >
                     My Profile
@@ -234,7 +238,7 @@ export default function Layout({
                   {user.role === "ADMIN" || user.role === "SUPER_ADMIN" ? (
                     <Link
                       to="/admin"
-                      className="block rounded-md px-3 py-2 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
+                      className="block rounded-md px-3 py-2.5 text-base font-medium text-neutral-700 hover:bg-neutral-50 hover:text-primary-600"
                       onClick={() => setMobileMenuOpen(false)}
                     >
                       Admin Dashboard
@@ -244,7 +248,7 @@ export default function Layout({
                     <Form action="/logout" method="post">
                       <button
                         type="submit"
-                        className="block w-full rounded-md px-3 py-2 text-left text-base font-medium text-danger-600 hover:bg-danger-50"
+                        className="block w-full rounded-md px-3 py-2.5 text-left text-base font-medium text-danger-600 hover:bg-danger-50"
                       >
                         Logout
                       </button>
@@ -313,17 +317,17 @@ export default function Layout({
         {/* Footer */}
         <footer className="border-t border-neutral-200 bg-white px-4 py-4 sm:px-6">
           <div className="mx-auto flex w-full max-w-7xl flex-col items-center gap-3 text-sm text-neutral-600">
-            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-6">
+            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-6 touch:max-sm:gap-0">
               <Link
                 to="/guidelines"
-                className="transition-colors hover:text-primary-600"
+                className="inline-flex items-center transition-colors hover:text-primary-600 touch:min-h-[44px]"
               >
                 Community Guidelines
               </Link>
               <span className="hidden text-neutral-300 sm:inline">•</span>
               <Link
                 to="/report"
-                className="transition-colors hover:text-primary-600"
+                className="inline-flex items-center transition-colors hover:text-primary-600 touch:min-h-[44px]"
               >
                 Report an Issue
               </Link>
@@ -337,7 +341,7 @@ export default function Layout({
                   href="https://codegregg.com"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="transition-colors hover:text-primary-600"
+                  className="inline-flex items-center transition-colors hover:text-primary-600 touch:min-h-[44px]"
                 >
                   CodeGregg
                 </a>

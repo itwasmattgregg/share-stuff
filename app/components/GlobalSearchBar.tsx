@@ -1,4 +1,5 @@
 import { Form, useLocation } from "@remix-run/react";
+import { useId } from "react";
 
 export default function GlobalSearchBar({
   className = "",
@@ -6,6 +7,8 @@ export default function GlobalSearchBar({
   className?: string;
 }) {
   const location = useLocation();
+  // Rendered twice while the mobile menu is open, so the id can't be fixed.
+  const inputId = useId();
   const currentSearch =
     location.pathname === "/search"
       ? new URLSearchParams(location.search).get("search") ?? ""
@@ -13,21 +16,21 @@ export default function GlobalSearchBar({
 
   return (
     <Form action="/search" method="get" className={className}>
-      <label htmlFor="global-search" className="sr-only">
+      <label htmlFor={inputId} className="sr-only">
         Search items
       </label>
       <div className="relative">
         <input
-          id="global-search"
+          id={inputId}
           type="search"
           name="search"
           placeholder="Search items..."
           defaultValue={currentSearch}
-          className="h-9 w-full max-w-[200px] rounded-lg border border-neutral-300 bg-white py-1.5 pl-9 pr-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          className="h-9 touch:h-11 w-full max-w-[200px] rounded-lg border border-neutral-300 bg-white py-1.5 pl-9 touch:pl-11 pr-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
         />
         <button
           type="submit"
-          className="absolute left-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
+          className="absolute inset-y-0 left-0 flex w-9 touch:w-11 items-center justify-center text-neutral-400 hover:text-neutral-600"
           aria-label="Search"
         >
           <svg
