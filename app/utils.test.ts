@@ -21,6 +21,27 @@ describe("safeRedirect", () => {
     expect(safeRedirect(null)).toBe("/");
   });
 
+  it("rejects paths browsers would resolve to another origin", () => {
+    for (const path of [
+      "/\\evil.com",
+      "/\\/evil.com",
+      "\\\\evil.com",
+      "/\t/evil.com",
+      "/\n/evil.com",
+      "/items\\evil",
+      "javascript:alert(1)",
+      "evil.com",
+    ]) {
+      expect(safeRedirect(path, "/communities")).toBe("/communities");
+    }
+  });
+
+  it("keeps query strings and hashes", () => {
+    expect(safeRedirect("/search?search=a%2Fb&next=https://x.test#top")).toBe(
+      "/search?search=a%2Fb&next=https://x.test#top"
+    );
+  });
+
   it("allows same-origin relative paths", () => {
     expect(safeRedirect("/communities")).toBe("/communities");
     expect(safeRedirect("/items/new", "/communities")).toBe("/items/new");

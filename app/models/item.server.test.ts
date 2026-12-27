@@ -56,6 +56,8 @@ describe("requestToBorrowItem", () => {
     prismaMock.lendingRequest.create.mockReset();
     prismaMock.lendingRequest.count.mockReset();
     prismaMock.item.update.mockReset();
+    prismaMock.item.count.mockReset();
+    prismaMock.item.count.mockResolvedValue(1);
     prismaMock.lendingRequest.count.mockResolvedValue(1);
     prismaMock.item.update.mockResolvedValue({ id: "item-1", isAvailable: false });
   });
@@ -70,6 +72,18 @@ describe("requestToBorrowItem", () => {
         itemId: "item-1",
       })
     ).rejects.toThrow("You cannot request your own item");
+
+    expect(prismaMock.lendingRequest.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects requesters who share no community with the owner", async () => {
+    prismaMock.lendingRequest.findFirst.mockResolvedValue(null);
+    prismaMock.item.findUnique.mockResolvedValue({ ownerId: "owner-1" });
+    prismaMock.item.count.mockResolvedValue(0);
+
+    await expect(
+      requestToBorrowItem({ requesterId: "outsider-1", itemId: "item-1" })
+    ).rejects.toThrow("You do not share a community with this item's owner");
 
     expect(prismaMock.lendingRequest.create).not.toHaveBeenCalled();
   });

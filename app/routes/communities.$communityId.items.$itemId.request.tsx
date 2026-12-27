@@ -3,10 +3,14 @@ import { json, redirect } from "@remix-run/node";
 import { Form, Link, useActionData, useLoaderData } from "@remix-run/react";
 import { useRef } from "react";
 
+import { requireActiveCommunityMember } from "~/models/community-access.server";
 import {
   getItem,
   getActiveBorrowerRequestForUser,
+  getMemberDisplayName,
+  isItemVisibleInCommunity,
   requestToBorrowItem,
+  toViewerItem,
 } from "~/models/item.server";
 import { createNotification } from "~/models/notification.server";
 import ItemPhoto from "~/components/ItemPhoto";
@@ -18,17 +22,24 @@ import {
   parseOptionalDueDate,
 } from "~/utils/lending-request";
 
-export const loader = async ({ params, request }: LoaderFunctionArgs) => {
-  const userId = await requireUserId(request);
-  const itemId = params.itemId;
-
-  if (!itemId) {
+async function requireBorrowableItem({
+  userId,
+  communityId,
+  itemId,
+}: {
+  userId: string;
+  communityId?: string;
+  itemId?: string;
+}) {
+  if (!communityId || !itemId) {
     throw new Response("Item not found", { status: 404 });
   }
 
+  await requireActiveCommunityMember({ userId, communityId });
+
   const item = await getItem({ id: itemId });
 
-  if (!item) {
+  if (!item || !(await isItemVisibleInCommunity({ itemId, communityId }))) {
     throw new Response("Item not found", { status: 404 });
   }
 
@@ -36,25 +47,36 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("You cannot request your own item", { status: 400 });
   }
 
+  return { item, itemId, communityId };
+}
+
+export const loader = async ({ params, request }: LoaderFunctionArgs) => {
+  const userId = await requireUserId(request);
+  const { item, communityId } = await requireBorrowableItem({
+    userId,
+    communityId: params.communityId,
+    itemId: params.itemId,
+  });
+
   const existingRequest = getActiveBorrowerRequestForUser(
     item.lendingRequests,
     userId
   );
 
   if (existingRequest) {
-    return redirect(`/communities/${params.communityId}/items`);
+    return redirect(`/communities/${communityId}/items`);
   }
 
-  return json({ item, communityId: params.communityId });
+  return json({ item: toViewerItem(item, userId), communityId });
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
   const userId = await requireUserId(request);
-  const itemId = params.itemId;
-
-  if (!itemId) {
-    throw new Response("Item not found", { status: 404 });
-  }
+  const { item, itemId, communityId } = await requireBorrowableItem({
+    userId,
+    communityId: params.communityId,
+    itemId: params.itemId,
+  });
 
   const formData = await request.formData();
   const requestNote = formData.get("requestNote");
@@ -65,16 +87,6 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       { errors: { dueDate: "Enter a valid suggested return date." } },
       { status: 400 }
     );
-  }
-
-  const item = await getItem({ id: itemId });
-
-  if (!item) {
-    throw new Response("Item not found", { status: 404 });
-  }
-
-  if (item.ownerId === userId) {
-    throw new Response("You cannot request your own item", { status: 400 });
   }
 
   try {
@@ -91,7 +103,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     ) {
       return redirectWithFlash(
         request,
-        `/communities/${params.communityId}/items`,
+        `/communities/${communityId}/items`,
         errorFlash(
           `You already have an active request for ${item.name}. You can track it on your lending dashboard.`
         )
@@ -101,23 +113,20 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     throw error;
   }
 
-  // Get item to notify owner
-  if (item) {
-    await createNotification({
-      userId: item.ownerId,
-      type: "LENDING_REQUEST",
-      title: "New Lending Request",
-      message: `Someone has requested to borrow "${item.name}".`,
-      link: `/communities/${params.communityId}/items/${itemId}/requests`,
-    });
-  }
+  await createNotification({
+    userId: item.ownerId,
+    type: "LENDING_REQUEST",
+    title: "New Lending Request",
+    message: `Someone has requested to borrow "${item.name}".`,
+    link: `/communities/${communityId}/items/${itemId}/requests`,
+  });
 
   return redirectWithFlash(
     request,
-    `/communities/${params.communityId}/items`,
+    `/communities/${communityId}/items`,
     successFlash(
       `Request sent for ${item.name}. You'll be notified when ${
-        item.owner.name || item.owner.email
+        getMemberDisplayName(item.owner)
       } responds.`
     )
   );
@@ -142,7 +151,7 @@ export default function RequestBorrowPage() {
         <h2 className="text-xl sm:text-2xl font-bold">Request to Borrow</h2>
         <p className="mt-2 text-gray-600">
           You're requesting to borrow "{data.item.name}" from{" "}
-          {data.item.owner.name || data.item.owner.email}
+          {data.item.owner.name}
         </p>
         {lendingDisplay.tone !== "available" && (
           <div className="mt-3 rounded-md bg-warning-50 border border-warning-200 p-3">

@@ -4,7 +4,10 @@ import { prisma } from "~/db.server";
 import { getUserCommunities } from "~/models/community.server";
 import {
   communityItemOwnerFilter,
+  communityItemsInclude,
   getVisibleCommunitiesForItem,
+  sharesActiveCommunityFilter,
+  toViewerItem,
 } from "~/models/item.server";
 import {
   formatTagDisplayName,
@@ -20,50 +23,6 @@ export type PopularTag = {
   count: number;
 };
 
-function userVisibleItemOwnerFilter(userId: string) {
-  return {
-    OR: [
-      {
-        ownedCommunities: {
-          some: {
-            OR: [
-              { ownerId: userId },
-              {
-                memberships: {
-                  some: {
-                    userId,
-                    status: "APPROVED",
-                  },
-                },
-              },
-            ],
-          },
-        },
-      },
-      {
-        communityMemberships: {
-          some: {
-            status: "APPROVED",
-            community: {
-              OR: [
-                { ownerId: userId },
-                {
-                  memberships: {
-                    some: {
-                      userId,
-                      status: "APPROVED",
-                    },
-                  },
-                },
-              ],
-            },
-          },
-        },
-      },
-    ],
-  };
-}
-
 function visibleItemWhere({
   userId,
   communityId,
@@ -76,7 +35,7 @@ function visibleItemWhere({
   }
 
   return {
-    owner: userVisibleItemOwnerFilter(userId),
+    owner: sharesActiveCommunityFilter(userId),
   };
 }
 
@@ -213,39 +172,6 @@ export async function getPopularTags({
     .filter((tag): tag is PopularTag => tag !== null);
 }
 
-const itemIncludeWithTags = {
-  owner: {
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      ownedCommunities: { select: { id: true } },
-      communityMemberships: {
-        where: { status: "APPROVED" },
-        select: { communityId: true },
-      },
-    },
-  },
-  itemTags: {
-    include: {
-      tag: true,
-    },
-  },
-  lendingRequests: {
-    where: {
-      status: {
-        in: ["PENDING", "APPROVED", "BORROWED"],
-      },
-    },
-    include: {
-      requester: {
-        select: { id: true, email: true, name: true },
-      },
-    },
-    orderBy: { createdAt: "desc" as const },
-  },
-};
-
 export async function getItemsByTagSlug({
   slug,
   userId,
@@ -268,6 +194,17 @@ export async function getItemsByTagSlug({
     return { tag: null, items: [] };
   }
 
+  const userCommunitySummaries = (await getUserCommunities({ userId }))
+    .filter((community) => !community.isArchived)
+    .map((community) => ({ id: community.id, name: community.name }));
+
+  if (
+    communityId &&
+    !userCommunitySummaries.some((community) => community.id === communityId)
+  ) {
+    return { tag, items: [] };
+  }
+
   const items = await prisma.item.findMany({
     where: {
       ...visibleItemWhere({ userId, communityId }),
@@ -277,15 +214,9 @@ export async function getItemsByTagSlug({
         },
       },
     },
-    include: itemIncludeWithTags,
+    include: communityItemsInclude,
     orderBy: { createdAt: "desc" },
   });
-
-  const userCommunities = await getUserCommunities({ userId });
-  const userCommunitySummaries = userCommunities.map((community) => ({
-    id: community.id,
-    name: community.name,
-  }));
 
   return {
     tag,
@@ -297,7 +228,7 @@ export async function getItemsByTagSlug({
         : getVisibleCommunitiesForItem(userCommunitySummaries, item.owner);
 
       return {
-        ...item,
+        ...toViewerItem(item, userId),
         visibleCommunities,
         primaryCommunityId: visibleCommunities[0]?.id ?? null,
       };

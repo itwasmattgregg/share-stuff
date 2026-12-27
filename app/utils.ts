@@ -20,7 +20,10 @@ export function safeRedirect(
     return defaultRedirect;
   }
 
-  if (!to.startsWith("/") || to.startsWith("//")) {
+  // Browsers treat "\" as "/" and strip control characters, so "/\host" and
+  // "/\t/host" would both leave the site just like "//host" does.
+  // eslint-disable-next-line no-control-regex
+  if (!/^\/(?!\/)[^\\\u0000-\u001f\u007f]*$/.test(to)) {
     return defaultRedirect;
   }
 
