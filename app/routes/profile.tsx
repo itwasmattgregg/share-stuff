@@ -41,6 +41,7 @@ import {
   getItemLendingDisplay,
   itemLendingBadgeClassName,
 } from "~/utils/lending-request";
+import { formatShortDate } from "~/utils";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
@@ -337,7 +338,7 @@ export default function ProfilePage() {
                 Member Since
               </label>
               <p className="text-gray-600">
-                {new Date(data.user.createdAt).toLocaleDateString()}
+                {formatShortDate(data.user.createdAt)}
               </p>
             </div>
             <div className="flex justify-end">
@@ -555,7 +556,7 @@ export default function ProfilePage() {
                       </p>
                     )}
                     <p className="text-xs text-gray-500 mt-1">
-                      Requested on {new Date(membership.createdAt).toLocaleDateString()}
+                      Requested on {formatShortDate(membership.createdAt)}
                     </p>
                   </div>
                   <div className="ml-4 flex flex-shrink-0 flex-col items-end gap-2">
