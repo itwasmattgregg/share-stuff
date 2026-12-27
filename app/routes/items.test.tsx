@@ -17,7 +17,7 @@ const loaderData = {
       isAvailable: true,
       photoKey: null,
       photoUrl: null,
-      itemTags: [],
+      itemTags: [{ tag: { name: "Power Tools", slug: "power-tools" } }],
       lendingRequests: [],
     },
     {
@@ -69,6 +69,21 @@ describe("my items route", () => {
     expect(
       screen.queryByRole("link", { name: /all items/i })
     ).not.toBeInTheDocument();
+  });
+
+  it("links the card and its tags separately, without nesting links", () => {
+    const { container } = renderAt("/items");
+
+    expect(screen.getByRole("link", { name: "Cordless Drill" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("item-1")
+    );
+    expect(screen.getByRole("link", { name: "Power Tools" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("tag=power-tools")
+    );
+    // Browsers split nested anchors apart, which then fails to hydrate.
+    expect(container.querySelector("a a")).toBeNull();
   });
 
   it("offers a way back to the list when viewing a single item", () => {

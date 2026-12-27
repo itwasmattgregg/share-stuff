@@ -53,9 +53,13 @@ export default function TagPills({
           <Link
             key={tag.slug}
             to={href}
-            className={`inline-flex rounded-full bg-primary-100 text-primary-800 transition-colors hover:bg-primary-200 ${sizeClasses}`}
+            className="group inline-flex items-center touch:-my-1 touch:min-h-[44px] touch:min-w-[44px]"
           >
-            {tag.name}
+            <span
+              className={`inline-flex rounded-full bg-primary-100 text-primary-800 transition-colors group-hover:bg-primary-200 ${sizeClasses}`}
+            >
+              {tag.name}
+            </span>
           </Link>
         );
       })}

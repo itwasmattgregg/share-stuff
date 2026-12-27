@@ -88,10 +88,9 @@ export default function ItemsPage() {
               );
 
               return (
-              <Link
+              <div
                 key={item.id}
-                to={item.id}
-                className="block bg-white border border-neutral-200 rounded-lg p-4 sm:p-6 hover:shadow-md transition-shadow"
+                className="relative bg-white border border-neutral-200 rounded-lg p-4 sm:p-6 hover:shadow-md transition-shadow"
               >
                 <ItemPhoto
                   itemId={item.id}
@@ -103,7 +102,14 @@ export default function ItemsPage() {
 
                 <div className="flex items-start justify-between mb-3">
                   <h3 className="text-lg font-semibold text-neutral-900 flex-1">
-                    {item.name}
+                    {/* Stretched over the card. The tags below are links too, and
+                        an <a> inside an <a> is invalid and breaks hydration. */}
+                    <Link
+                      to={item.id}
+                      className="after:absolute after:inset-0 after:rounded-lg focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary-500"
+                    >
+                      {item.name}
+                    </Link>
                   </h3>
                   <span
                     className={`ml-2 inline-flex rounded-full px-2 py-1 text-xs font-medium ${itemLendingBadgeClassName(
@@ -133,7 +139,7 @@ export default function ItemsPage() {
                 <TagPills
                   tags={item.itemTags.map((itemTag) => itemTag.tag)}
                   linkable
-                  className="mt-3"
+                  className="pointer-events-none relative mt-3 [&_a]:pointer-events-auto"
                   getTagHref={(slug) =>
                     buildTagFilterHref({
                       tagSlug: slug,
@@ -142,7 +148,7 @@ export default function ItemsPage() {
                     })
                   }
                 />
-              </Link>
+              </div>
               );
             })}
           </div>
