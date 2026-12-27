@@ -93,3 +93,15 @@ CREATE INDEX "AdminAuditLog_createdAt_idx" ON "AdminAuditLog"("createdAt");
 
 -- CreateIndex
 CREATE INDEX "AdminAuditLog_targetType_targetId_idx" ON "AdminAuditLog"("targetType", "targetId");
+
+-- Carry over items their owner had hidden with the old "available" checkbox:
+-- unavailable with nobody in the queue and no manual checkout can only have
+-- been the owner's own choice.
+UPDATE "Item" SET "ownerUnavailable" = true
+WHERE "isAvailable" = false
+  AND TRIM(COALESCE("checkedOutTo", '')) = ''
+  AND NOT EXISTS (
+    SELECT 1 FROM "LendingRequest" r
+    WHERE r."itemId" = "Item"."id"
+      AND r."status" IN ('PENDING', 'APPROVED', 'BORROWED')
+  );

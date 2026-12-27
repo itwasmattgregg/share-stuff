@@ -385,6 +385,7 @@ describe("isItemVisibleInCommunity", () => {
       where: {
         id: "item-1",
         owner: {
+          suspendedAt: null,
           OR: [
             { ownedCommunities: { some: { id: "community-1" } } },
             {
@@ -470,6 +471,7 @@ describe("searchItemsInUserCommunities", () => {
         OR: [
           {
             owner: {
+              suspendedAt: null,
               OR: [
                 { ownedCommunities: { some: { id: "community-1" } } },
                 {
@@ -482,6 +484,7 @@ describe("searchItemsInUserCommunities", () => {
           },
           {
             owner: {
+              suspendedAt: null,
               OR: [
                 { ownedCommunities: { some: { id: "community-2" } } },
                 {

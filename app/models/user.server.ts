@@ -94,20 +94,35 @@ export async function registerUser({
   }
 
   const userId = existingUser.id;
-  const [, , , user] = await prisma.$transaction([
-    prisma.emailVerificationToken.deleteMany({ where: { userId } }),
-    prisma.passwordResetToken.deleteMany({ where: { userId } }),
+  // Re-check "still unverified" inside the transaction: hashing above takes
+  // long enough for the real owner to confirm the account in between, and a
+  // late overwrite would put this signup's password on a verified account.
+  const user = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.user.updateMany({
+      where: { id: userId, emailVerifiedAt: null },
+      data: { email: normalizeEmail(email), name: name ?? null },
+    });
+
+    if (claimed.count === 0) {
+      return null;
+    }
+
+    await tx.emailVerificationToken.deleteMany({ where: { userId } });
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
     // Only an invite used by the earlier signup can have created these.
-    prisma.communityMembership.deleteMany({ where: { userId } }),
-    prisma.user.update({
-      where: { id: userId },
-      data: {
-        email: normalizeEmail(email),
-        name: name ?? null,
-        password: { upsert: { create: { hash }, update: { hash } } },
-      },
-    }),
-  ]);
+    await tx.communityMembership.deleteMany({ where: { userId } });
+    await tx.password.upsert({
+      where: { userId },
+      create: { userId, hash },
+      update: { hash },
+    });
+
+    return tx.user.findUniqueOrThrow({ where: { id: userId } });
+  });
+
+  if (!user) {
+    return { status: "already-verified", user: existingUser };
+  }
 
   return { status: "registered", user };
 }

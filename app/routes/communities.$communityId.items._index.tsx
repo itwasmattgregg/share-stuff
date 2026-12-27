@@ -144,7 +144,8 @@ export default function CommunityItemsPage() {
             const display = getItemLendingDisplay(
               item.lendingRequests,
               item.isAvailable,
-              item.checkedOutTo
+              item.checkedOutTo,
+                item.ownerUnavailable
             );
 
             return (
@@ -210,6 +211,7 @@ export default function CommunityItemsPage() {
                 </Link>
                 <CommunityItemRequestLink
                   itemId={item.id}
+                  ownerUnavailable={item.ownerUnavailable}
                   communityId={data.communityId}
                   ownerId={item.ownerId}
                   userId={data.userId}

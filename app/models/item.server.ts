@@ -39,6 +39,8 @@ const queueOrder: Prisma.LendingRequestOrderByWithRelationInput[] = [
 export function communityItemOwnerFilter(communityId: string) {
   return {
     owner: {
+      // Suspended members' items are hidden from everyone else.
+      suspendedAt: null,
       OR: [
         {
           ownedCommunities: {
@@ -72,6 +74,7 @@ export function sharesActiveCommunityFilter(userId: string) {
   };
 
   return {
+    suspendedAt: null,
     OR: [
       { ownedCommunities: { some: communityIncludesUser } },
       {
@@ -810,7 +813,7 @@ export async function getLendingRequestsForUser({
 }: {
   userId: string;
 }) {
-  return prisma.lendingRequest.findMany({
+  const requests = await prisma.lendingRequest.findMany({
     where: {
       OR: [{ requesterId: userId }, { itemOwnerId: userId }],
     },
@@ -840,6 +843,22 @@ export async function getLendingRequestsForUser({
     },
     orderBy: { createdAt: "desc" },
   });
+  // A borrower needs the queue to work out their own position, not to learn
+  // who else is in it: blank everyone else's id unless the viewer owns the item.
+  return requests.map((request) =>
+    request.itemOwnerId === userId
+      ? request
+      : {
+          ...request,
+          item: {
+            ...request.item,
+            lendingRequests: request.item.lendingRequests.map((queued) => ({
+              ...queued,
+              requesterId: queued.requesterId === userId ? userId : "",
+            })),
+          },
+        }
+  );
 }
 
 /**

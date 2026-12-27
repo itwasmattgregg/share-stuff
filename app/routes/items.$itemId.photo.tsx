@@ -29,7 +29,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   return new Response(new Uint8Array(photo.body), {
     headers: {
       "Content-Type": photo.contentType,
-      "Cache-Control": "private, max-age=3600",
+      // Revalidate every time so a photo is not shown from cache after logout.
+      "Cache-Control": "private, no-cache",
     },
   });
 };

@@ -97,7 +97,8 @@ export default function SearchPage() {
               const display = getItemLendingDisplay(
                 item.lendingRequests,
                 item.isAvailable,
-                item.checkedOutTo
+                item.checkedOutTo,
+                item.ownerUnavailable
               );
 
               return (
@@ -166,6 +167,7 @@ export default function SearchPage() {
                   </Link>
                   <CommunityItemRequestLink
                     itemId={item.id}
+                    ownerUnavailable={item.ownerUnavailable}
                     communityId={item.primaryCommunityId}
                     ownerId={item.ownerId}
                     userId={data.userId}

@@ -618,7 +618,8 @@ export default function ProfilePage() {
                 const display = getItemLendingDisplay(
                   item.lendingRequests,
                   item.isAvailable,
-                  item.checkedOutTo
+                  item.checkedOutTo,
+                item.ownerUnavailable
                 );
 
                 return (
