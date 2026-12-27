@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 
+import bcrypt from "bcryptjs";
+
 import { sendEmailVerificationEmail } from "~/models/email.server";
+import { validatePassword } from "~/models/password.server";
 import { getUserByEmail } from "~/models/user.server";
 import { prisma } from "~/db.server";
 
@@ -16,6 +19,15 @@ export function getEmailVerificationExpiryDate(from = new Date()) {
 
 export function isEmailVerificationTokenValid(token: { expiresAt: Date }) {
   return token.expiresAt.getTime() > Date.now();
+}
+
+/** Unexpired, and for an account that still has something to verify. */
+export function isEmailVerificationTokenUsable<
+  Token extends { expiresAt: Date; user: { emailVerifiedAt: Date | null } }
+>(token: Token | null): token is Token {
+  return Boolean(
+    token && isEmailVerificationTokenValid(token) && !token.user.emailVerifiedAt
+  );
 }
 
 export async function sendEmailVerification({
@@ -82,26 +94,105 @@ export async function getEmailVerificationToken({ token }: { token: string }) {
   });
 }
 
-export async function verifyEmailWithToken({ token }: { token: string }) {
+type ConfirmEmailResult =
+  | { status: "ok"; userId: string }
+  | { status: "wrong-password" }
+  | { status: "invalid-token" };
+
+/**
+ * Verifies the email of someone who opened the emailed link and knows the
+ * account's password. The link alone is not enough: whoever signed up chose the
+ * password, and that may not be the person who owns the inbox.
+ */
+export async function confirmEmailWithPassword({
+  token,
+  password,
+}: {
+  token: string;
+  password: string;
+}): Promise<ConfirmEmailResult> {
+  const verificationToken = await prisma.emailVerificationToken.findUnique({
+    where: { token },
+    include: { user: { include: { password: true } } },
+  });
+
+  if (!isEmailVerificationTokenUsable(verificationToken)) {
+    return { status: "invalid-token" };
+  }
+
+  const { userId, user } = verificationToken;
+  const matches = user.password
+    ? await bcrypt.compare(password, user.password.hash)
+    : false;
+  if (!matches) return { status: "wrong-password" };
+
+  return consumeTokenAndVerify({ token, userId });
+}
+
+/**
+ * Verifies the email of someone who opened the emailed link but doesn't know
+ * the account's password, replacing it with one they choose. Receiving the
+ * token proves control of the inbox, exactly as it does for a password reset.
+ */
+export async function confirmEmailWithNewPassword({
+  token,
+  password,
+}: {
+  token: string;
+  password: string;
+}): Promise<ConfirmEmailResult> {
+  const passwordError = validatePassword(password);
+  if (passwordError) {
+    throw new Error(passwordError);
+  }
+
   const verificationToken = await getEmailVerificationToken({ token });
-
-  if (!verificationToken || !isEmailVerificationTokenValid(verificationToken)) {
-    throw new Error("Invalid or expired verification link");
+  if (!isEmailVerificationTokenUsable(verificationToken)) {
+    return { status: "invalid-token" };
   }
 
-  if (verificationToken.user.emailVerifiedAt) {
-    return verificationToken.user;
-  }
+  return consumeTokenAndVerify({
+    token,
+    userId: verificationToken.userId,
+    newPasswordHash: await bcrypt.hash(password, 10),
+  });
+}
 
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { id: verificationToken.userId },
+/**
+ * Deleting the token is what claims it. A new signup for the same address
+ * replaces the password and deletes the token together, so if that happened
+ * since the token was read, nothing is verified.
+ */
+async function consumeTokenAndVerify({
+  token,
+  userId,
+  newPasswordHash,
+}: {
+  token: string;
+  userId: string;
+  newPasswordHash?: string;
+}): Promise<ConfirmEmailResult> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.emailVerificationToken.deleteMany({
+      where: { token },
+    });
+    if (count === 0) return { status: "invalid-token" };
+
+    if (newPasswordHash) {
+      await tx.password.upsert({
+        where: { userId },
+        update: { hash: newPasswordHash },
+        create: { userId, hash: newPasswordHash },
+      });
+      await tx.passwordResetToken.deleteMany({ where: { userId } });
+    }
+
+    await tx.user.update({
+      where: { id: userId },
       data: { emailVerifiedAt: new Date() },
-    }),
-    prisma.emailVerificationToken.deleteMany({
-      where: { userId: verificationToken.userId },
-    }),
-  ]);
+    });
+    await tx.emailVerificationToken.deleteMany({ where: { userId } });
 
-  return verificationToken.user;
+    return { status: "ok", userId };
+  });
 }

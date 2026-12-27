@@ -310,12 +310,13 @@ export default function Join() {
           <div className="space-y-4">
             <div className="rounded-lg border border-success-200 bg-success-50 p-4 text-sm text-success-800">
               We sent a verification link to{" "}
-              <span className="font-medium">{actionData.email}</span>. Click the
-              link in that email to finish creating your account.
+              <span className="font-medium">{actionData.email}</span>. Open the
+              link in that email and enter the password you just chose to finish
+              creating your account.
               {actionData.communityJoined ? (
                 <>
                   {" "}
-                  Once verified, the community you were invited to will appear
+                  Once confirmed, the community you were invited to will appear
                   in My Communities.
                 </>
               ) : null}
