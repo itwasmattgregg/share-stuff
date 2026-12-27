@@ -33,11 +33,13 @@ export default function ReportSuccessPage() {
         </h2>
         <ul className="text-success-800 space-y-2 text-left">
           <li>
-            • Your report has been received and will be reviewed by our team
+            • Your report has been received and will be reviewed by platform
+            administrators
           </li>
           <li>• We may contact you by email if we need more information</li>
           <li>
-            • Appropriate action will be taken based on our community guidelines
+            • If it breaks our community guidelines, they can suspend the
+            person's account or archive the community
           </li>
         </ul>
       </div>

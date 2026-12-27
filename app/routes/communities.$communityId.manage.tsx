@@ -93,6 +93,18 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
 
   if (intent === "set-archived") {
     const isArchived = formData.get("isArchived") === "true";
+    if (!isArchived) {
+      const community = await getCommunity({ id: communityId });
+      if (community?.archivedByAdmin) {
+        return redirectWithFlash(
+          request,
+          `/communities/${communityId}/manage`,
+          errorFlash(
+            "An administrator archived this community, so only an administrator can restore it."
+          )
+        );
+      }
+    }
     await setCommunityArchived({ id: communityId, isArchived });
     return redirectWithFlash(
       request,
@@ -294,7 +306,23 @@ export default function CommunityManagePage() {
         )}
       </div>
 
-      {data.community.isArchived ? (
+      {data.community.isArchived && data.community.archivedByAdmin ? (
+        <div className="mb-8 rounded-lg border border-neutral-200 bg-white p-6">
+          <h3 className="text-lg font-semibold mb-2">
+            Archived by an administrator
+          </h3>
+          <p className="text-sm text-neutral-600">
+            A ShareStuff administrator archived this community. Members can no
+            longer browse items or share invite links, and only an administrator
+            can restore it. If you think this is a mistake, contact the
+            administrators through{" "}
+            <Link to="/report" className="underline">
+              Report an Issue
+            </Link>
+            .
+          </p>
+        </div>
+      ) : data.community.isArchived ? (
         <div className="mb-8 rounded-lg border border-neutral-200 bg-white p-6">
           <h3 className="text-lg font-semibold mb-2">Restore Community</h3>
           <p className="text-sm text-neutral-600 mb-4">
@@ -423,7 +451,10 @@ export default function CommunityManagePage() {
                 {data.community.isArchived ? (
                   <p className="text-sm text-neutral-500">
                     Archived communities are hidden from Discover and cannot accept
-                    new members. Restore the community to change discovery settings.
+                    new members.
+                    {data.community.archivedByAdmin
+                      ? null
+                      : " Restore the community to change discovery settings."}
                   </p>
                 ) : (
                   <Form method="post" className="rounded-lg border border-neutral-200 bg-neutral-50 p-4">

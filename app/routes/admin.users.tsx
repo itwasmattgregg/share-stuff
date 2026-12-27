@@ -4,10 +4,10 @@ import { Form, Link, useActionData, useLoaderData } from "@remix-run/react";
 
 import type { UserRole } from "~/models/admin.server";
 import {
+  AdminActionError,
   changeUserRole,
   isSuperAdmin,
   requireAdmin,
-  RoleChangeError,
 } from "~/models/admin.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
 import { prisma } from "~/db.server";
@@ -31,6 +31,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         email: true,
         name: true,
         role: true,
+        suspendedAt: true,
         createdAt: true,
         _count: {
           select: {
@@ -74,7 +75,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       successFlash(`${user.name || user.email} now has the role ${user.role}.`)
     );
   } catch (error) {
-    if (error instanceof RoleChangeError) {
+    if (error instanceof AdminActionError) {
       return json({ error: error.message }, { status: error.status });
     }
     throw error;
@@ -129,8 +130,8 @@ export default function AdminUsersPage() {
         </h1>
         <p className="text-gray-600">
           {canManageRoles
-            ? "View platform users and manage their roles."
-            : "View platform users. Only super admins can change roles."}
+            ? "View platform users and manage their roles. Open a user to suspend or reinstate them."
+            : "View platform users. Open a user to suspend or reinstate them. Only super admins can change roles."}
         </p>
       </div>
 
@@ -168,9 +169,12 @@ export default function AdminUsersPage() {
             {users.map((user) => (
               <tr key={user.id} id={`user-${user.id}`}>
                 <td className="px-6 py-4 whitespace-nowrap">
-                  <div className="text-sm font-medium text-gray-900">
+                  <Link
+                    to={`/admin/users/${user.id}`}
+                    className="text-sm font-medium text-primary-600 hover:text-primary-800"
+                  >
                     {user.name || "No name set"}
-                  </div>
+                  </Link>
                   <div className="text-sm text-gray-500">{user.email}</div>
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap">
@@ -185,6 +189,11 @@ export default function AdminUsersPage() {
                   >
                     {user.role}
                   </span>
+                  {user.suspendedAt ? (
+                    <span className="ml-2 inline-flex rounded-full bg-danger-100 px-2 py-1 text-xs font-medium text-danger-800">
+                      Suspended
+                    </span>
+                  ) : null}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                   <div className="space-y-1">
@@ -200,10 +209,10 @@ export default function AdminUsersPage() {
                   {user.id === currentUserId ? (
                     <span className="text-gray-400">This is you</span>
                   ) : !canManageRoles ? (
-                    <span className="text-gray-400">No actions available</span>
+                    <span className="text-gray-400">No role changes available</span>
                   ) : (
                     <div className="space-y-1">
-                      {user.role === "USER" ? (
+                      {user.role === "USER" && !user.suspendedAt ? (
                         <RoleButton
                           userId={user.id}
                           action="promote"
@@ -214,7 +223,7 @@ export default function AdminUsersPage() {
                           className="text-primary-600 hover:text-primary-900"
                         />
                       ) : null}
-                      {user.role === "ADMIN" ? (
+                      {user.role === "ADMIN" && !user.suspendedAt ? (
                         <RoleButton
                           userId={user.id}
                           action="promote-super"
