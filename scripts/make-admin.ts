@@ -1,48 +1,54 @@
+// Development version. scripts/make-admin.js is the same script in plain
+// JavaScript for production, where ts-node isn't installed. Keep them in sync.
+
 import { PrismaClient } from "@prisma/client";
+
+const USAGE = "Usage: npx ts-node scripts/make-admin.ts <email> [--super]";
 
 const prisma = new PrismaClient();
 
 async function makeAdmin() {
-  const email = process.argv[2];
+  const args = process.argv.slice(2);
+  const flags = args.filter((arg) => arg.startsWith("--"));
+  const emails = args.filter((arg) => !arg.startsWith("--"));
 
-  if (!email) {
-    console.error("❌ Please provide an email address");
-    console.log(
-      "Usage: pnpm exec ts-node scripts/make-admin.ts your-email@example.com"
+  if (emails.length !== 1 || flags.some((flag) => flag !== "--super")) {
+    throw new Error(`Please provide one email address\n${USAGE}`);
+  }
+
+  const role = flags.includes("--super") ? "SUPER_ADMIN" : "ADMIN";
+  const email = emails[0].trim();
+
+  // Accounts are stored in lowercase, but older ones may contain capitals.
+  const [match] = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "User"
+    WHERE lower("email") = ${email.toLowerCase()}
+    ORDER BY "email" = ${email} DESC
+    LIMIT 1
+  `;
+  const user = match
+    ? await prisma.user.findUnique({ where: { id: match.id } })
+    : null;
+
+  if (!user) {
+    throw new Error(
+      `User with email ${email} not found. Make sure they have registered first.`
     );
-    process.exit(1);
   }
 
-  try {
-    // Find the user by email
-    const user = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (!user) {
-      console.error(`❌ User with email ${email} not found`);
-      console.log("Make sure the user has registered first");
-      process.exit(1);
-    }
-
-    // Update the user to be a SUPER_ADMIN
-    const updatedUser = await prisma.user.update({
-      where: { email },
-      data: { role: "SUPER_ADMIN" },
-    });
-
-    console.log("✅ Successfully made user an admin!");
-    console.log(`📧 Email: ${updatedUser.email}`);
-    console.log(`👤 Name: ${updatedUser.name || "Not set"}`);
-    console.log(`🔑 Role: ${updatedUser.role}`);
-    console.log(`🆔 ID: ${updatedUser.id}`);
-  } catch (error) {
-    console.error("❌ Error making user admin:", error);
-  } finally {
-    await prisma.$disconnect();
+  if (user.role === "SUPER_ADMIN" && role === "ADMIN") {
+    console.log(`${user.email} is already a SUPER_ADMIN; nothing changed.`);
+    return;
   }
+
+  await prisma.user.update({ where: { id: user.id }, data: { role } });
+
+  console.log(`✅ ${user.email} (${user.name || "no name set"}) is now ${role}`);
 }
 
-makeAdmin();
-
-
+makeAdmin()
+  .catch((error) => {
+    console.error(`❌ ${error instanceof Error ? error.message : error}`);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

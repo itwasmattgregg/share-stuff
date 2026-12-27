@@ -3,6 +3,7 @@ import { json } from "@remix-run/node";
 import { Link, useLoaderData } from "@remix-run/react";
 
 import { formatDays } from "~/utils";
+import { formatAdminDate } from "~/utils/admin-date";
 import { getPlatformAnalytics } from "~/models/analytics.server";
 import { requireAdmin } from "~/models/admin.server";
 import { requireUserId } from "~/session.server";
@@ -236,9 +237,7 @@ export default function AdminStatsPage() {
                 {trade.returnedAt ?? trade.updatedAt ? (
                   <div className="text-xs text-gray-400">
                     Returned{" "}
-                    {new Date(
-                      trade.returnedAt ?? trade.updatedAt
-                    ).toLocaleDateString()}
+                    {formatAdminDate(trade.returnedAt ?? trade.updatedAt)}
                   </div>
                 ) : null}
               </li>

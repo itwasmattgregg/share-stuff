@@ -19,7 +19,7 @@ async function deleteUser(email: string) {
   }
 
   try {
-    await prisma.user.delete({ where: { email } });
+    await prisma.user.delete({ where: { email: email.toLowerCase() } });
   } catch (error) {
     if (
       error instanceof PrismaClientKnownRequestError &&

@@ -11,6 +11,7 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(),
   },
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(async () => []),
 }));
 
 vi.mock("~/db.server", () => ({

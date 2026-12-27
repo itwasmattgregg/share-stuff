@@ -7,6 +7,12 @@ import ShareStuffLogo from "~/components/ShareStuffLogo";
 import { requestEmailVerification } from "~/models/email-verification.server";
 import { validateEmail } from "~/utils";
 import { submitButtonClassName, useIsSubmitting } from "~/utils/form-submission";
+import { getAppOrigin } from "~/utils/origin.server";
+import {
+  consumeRateLimit,
+  rateLimitMessage,
+  rateLimitResponseInit,
+} from "~/utils/rate-limit.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const formData = await request.formData();
@@ -19,8 +25,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const origin = new URL(request.url).origin;
-  await requestEmailVerification({ email, origin });
+  const rateLimit = consumeRateLimit("email", { request, email });
+  if (!rateLimit.allowed) {
+    return json(
+      {
+        errors: { email: rateLimitMessage(rateLimit.retryAfterSeconds) },
+        submitted: false,
+      },
+      rateLimitResponseInit(rateLimit.retryAfterSeconds)
+    );
+  }
+
+  await requestEmailVerification({ email, origin: getAppOrigin(request) });
 
   return json({ submitted: true, errors: null });
 };

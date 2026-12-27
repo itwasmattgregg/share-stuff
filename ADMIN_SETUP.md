@@ -1,142 +1,48 @@
-# Admin Setup Guide
+# Admin Setup
 
-This guide explains how to set up the first system administrator for Share Stuff.
+How to create the first administrator, and what administrators can do.
 
-## 🚀 Quick Setup
+## Create the first admin
 
-### Step 1: Run Database Migration
-First, you need to update the database schema to include the new user roles:
+1. Install and set up the app (`npm install`, copy `.env.example` to `.env`, `npm run setup`), then start it with `npm run dev`.
+2. Sign up at `http://localhost:3000/join` and follow the verification link. Without email configured, the link is printed in the terminal.
+3. Make that account a super admin. The first admin needs `--super`, because only super admins can change roles in the app:
 
-```bash
-# Generate Prisma client with new schema
-pnpm exec prisma generate
+   ```bash
+   npx ts-node scripts/make-admin.ts you@example.com --super
+   ```
 
-# Run database migration
-pnpm exec prisma migrate dev --name add_user_roles
-```
+4. Open the user menu at the top right and choose **Admin Dashboard** (on a phone, it is in the main menu).
 
-### Step 2: Register Your Account
-1. Start the development server: `pnpm run dev`
-2. Go to `http://localhost:3000`
-3. Click "Sign up" and create your account with your email
-4. Complete the registration process
-
-### Step 3: Make Yourself Admin
-Run the admin setup script with your email:
+In production, run the plain JavaScript version on the machine:
 
 ```bash
-pnpm exec ts-node scripts/make-admin.ts your-email@example.com
+fly ssh console -C "node /myapp/scripts/make-admin.js you@example.com --super"
 ```
 
-Replace `your-email@example.com` with the email you used to register.
+Without `--super`, both scripts grant `ADMIN`. They never downgrade an existing super admin.
 
-### Step 4: Verify Admin Access
-1. Log in to your account
-2. Go to the Communities page
-3. You should see an "Admin Dashboard" button in the sidebar
-4. Click it to access the admin panel
+## Roles
 
-## 🔑 Admin Roles
+| Role          | Can do                                             |
+| ------------- | -------------------------------------------------- |
+| `USER`        | Use the app (default)                              |
+| `ADMIN`       | Everything in the admin dashboard except role changes |
+| `SUPER_ADMIN` | Everything `ADMIN` can, plus change other people's roles |
 
-The system has three user roles:
+Nobody can change their own role, and the last super admin can't be demoted.
 
-- **USER**: Regular community members (default)
-- **ADMIN**: Can access admin dashboard and manage reports
-- **SUPER_ADMIN**: Full system access (recommended for first admin)
+## What admins can do
 
-## 🛠️ Admin Features
+- **Reports** (`/admin/reports`): read reports, see which member or community each one is about, and mark them under review, resolved or dismissed. Changing the status doesn't notify anyone or take any other action.
+- **Users** (`/admin/users`): see every account with its email, role and activity counts. Super admins can promote and demote people here.
+- **Communities** (`/admin/communities`): see every community with its owner, members and item count without being a member, and archive or restore it. The owner can also restore a community that an admin archived. A restored community stays unlisted until its owner lists it again.
+- **Analytics** (`/admin/stats`): usage and lending figures.
 
-Once you're an admin, you can:
+Admins can't suspend or delete accounts, and there is no audit log of admin actions.
 
-### 📋 Reports Management
-- View all community guideline violations
-- Mark reports as under review, resolved, or dismissed
-- See detailed information about each report
+## Troubleshooting
 
-### 👥 User Management
-- View all platform users
-- Promote users to admin roles
-- Manage user permissions
-
-### 🏘️ Community Management
-- Monitor all communities
-- View community statistics
-- Intervene in community issues if needed
-
-### 📊 System Statistics
-- View platform usage metrics
-- Monitor community growth
-- Track lending activity
-
-## 🔧 Advanced Admin Setup
-
-### Making Additional Admins
-You can promote other users to admin roles through the admin dashboard or by running:
-
-```bash
-# Make someone an admin
-pnpm exec ts-node scripts/make-admin.ts their-email@example.com
-```
-
-### Database Direct Access
-If you need to make changes directly in the database:
-
-```bash
-# Connect to the database
-pnpm exec prisma studio
-```
-
-Then find your user record and change the `role` field to `SUPER_ADMIN`.
-
-### Environment Variables
-For production, you might want to set up environment variables for admin emails:
-
-```bash
-# In your .env file
-SUPER_ADMIN_EMAILS=admin1@example.com,admin2@example.com
-```
-
-## 🚨 Security Notes
-
-- **Admin Access**: The admin dashboard is protected and only accessible to users with admin roles
-- **Role Verification**: All admin routes verify user permissions before allowing access
-- **Audit Trail**: Admin actions are logged for accountability
-- **Regular Users**: Regular users cannot see admin features or access admin routes
-
-## 🆘 Troubleshooting
-
-### "User not found" Error
-- Make sure you've registered an account first
-- Check that the email address is exactly correct
-- Ensure the database migration has been run
-
-### "Unauthorized" Error
-- Verify your user role is set to ADMIN or SUPER_ADMIN
-- Check that you're logged in with the correct account
-- Try logging out and logging back in
-
-### Admin Dashboard Not Showing
-- Clear your browser cache
-- Check that the database migration was successful
-- Verify your user role in the database
-
-## 📞 Support
-
-If you run into issues:
-1. Check the console for error messages
-2. Verify all database migrations have been run
-3. Ensure your user account exists and has the correct role
-4. Check the Prisma schema matches the current database
-
-## 🎯 Next Steps
-
-Once you're set up as an admin:
-
-1. **Review Community Guidelines**: Make sure they align with your platform's values
-2. **Set Up Monitoring**: Keep an eye on community health and user reports
-3. **Monitor Platform Growth**: Use the admin dashboard to track usage and engagement
-4. **Train Additional Admins**: Promote trusted community members to help manage the platform
-
-Remember: With great power comes great responsibility! Use your admin privileges to maintain a safe, respectful, and thriving community sharing platform.
-
-
+- **"User with email … not found"**: the person has to sign up first. Check that `DATABASE_URL` points at the right database.
+- **"Unauthorized - Admin access required"**: the logged-in account isn't an admin. Roles are read from the database on every request, so there is no need to log in again after a change.
+- To inspect roles directly, run `npx prisma studio` and look at `User.role`.

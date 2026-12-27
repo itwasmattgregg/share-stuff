@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { sendEmailVerificationEmail } from "~/models/email.server";
+import { getUserByEmail } from "~/models/user.server";
 import { prisma } from "~/db.server";
 
 const VERIFICATION_TOKEN_EXPIRY_MS = 24 * 60 * 60 * 1000;
@@ -60,10 +61,7 @@ export async function requestEmailVerification({
   email: string;
   origin: string;
 }) {
-  const user = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true, emailVerifiedAt: true },
-  });
+  const user = await getUserByEmail(email);
 
   if (!user || user.emailVerifiedAt) {
     return { sent: true };

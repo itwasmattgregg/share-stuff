@@ -1,16 +1,51 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { json, redirect } from "@remix-run/node";
-import { Form, Link, useActionData } from "@remix-run/react";
+import {
+  Form,
+  Link,
+  useActionData,
+  useLoaderData,
+  useOutlet,
+} from "@remix-run/react";
 import { useEffect, useRef } from "react";
 
-import { createReport } from "~/models/report.server";
+import type { ReportTarget } from "~/models/report.server";
+import {
+  canReportTarget,
+  createReport,
+  getReportableTargets,
+} from "~/models/report.server";
 import { requireUserId } from "~/session.server";
 import { submitButtonClassName, useIsSubmitting } from "~/utils/form-submission";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  await requireUserId(request);
-  return null;
+  const userId = await requireUserId(request);
+  const { communities, members } = await getReportableTargets({ userId });
+
+  // Other pages can link here with ?communityId= or ?userId= to preselect.
+  const { searchParams } = new URL(request.url);
+  const communityId = searchParams.get("communityId");
+  const memberId = searchParams.get("userId");
+  let defaultTarget = "";
+  if (memberId && members.some((member) => member.id === memberId)) {
+    defaultTarget = `USER:${memberId}`;
+  } else if (
+    communityId &&
+    communities.some((community) => community.id === communityId)
+  ) {
+    defaultTarget = `COMMUNITY:${communityId}`;
+  }
+
+  return json({ communities, members, defaultTarget });
 };
+
+/** Parses the form's `COMMUNITY:<id>` / `USER:<id>` option values. */
+function parseTarget(value: string): ReportTarget | null {
+  const match = value.match(/^(COMMUNITY|USER):(.+)$/);
+  return match
+    ? { reportType: match[1] as ReportTarget["reportType"], targetId: match[2] }
+    : null;
+}
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const userId = await requireUserId(request);
@@ -20,7 +55,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const description = formData.get("description");
   const evidence = formData.get("evidence");
 
-  const errors: { reason?: string; description?: string } = {};
+  // An absent field means the same as choosing "Something else".
+  const targetValue = formData.get("target") ?? "GENERAL";
+
+  const errors: { target?: string; reason?: string; description?: string } = {};
+
+  let target: ReportTarget | null = null;
+  if (targetValue !== "GENERAL") {
+    target = typeof targetValue === "string" ? parseTarget(targetValue) : null;
+    if (!target || !(await canReportTarget({ userId, target }))) {
+      errors.target = "Please choose what you are reporting";
+    }
+  }
 
   if (!reason || typeof reason !== "string") {
     errors.reason = "Please select a reason";
@@ -35,6 +81,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   await createReport({
+    ...target,
     reason: reason as string,
     description: description as string,
     evidence: typeof evidence === "string" ? evidence : undefined,
@@ -45,13 +92,24 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function ReportPage() {
+  // /report/success is a child of this route and replaces the form.
+  const outlet = useOutlet();
+  return outlet ?? <ReportForm />;
+}
+
+function ReportForm() {
+  const { communities, members, defaultTarget } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const isSubmitting = useIsSubmitting();
+  const targetRef = useRef<HTMLSelectElement>(null);
   const reasonRef = useRef<HTMLSelectElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (actionData?.errors?.reason) {
+    if (actionData?.errors?.target) {
+      targetRef.current?.focus();
+    } else if (actionData?.errors?.reason) {
       reasonRef.current?.focus();
     } else if (actionData?.errors?.description) {
       descriptionRef.current?.focus();
@@ -103,6 +161,53 @@ export default function ReportPage() {
       </div>
 
       <Form method="post" className="space-y-6">
+        <div>
+          <label
+            htmlFor="target"
+            className="block text-sm font-medium text-gray-700 mb-2"
+          >
+            Who or what are you reporting? *
+          </label>
+          <select
+            ref={targetRef}
+            id="target"
+            name="target"
+            required
+            defaultValue={defaultTarget}
+            className="w-full rounded-md border border-gray-300 px-3 py-2 text-lg"
+            aria-invalid={actionData?.errors?.target ? true : undefined}
+            aria-describedby={
+              actionData?.errors?.target ? "target-error" : undefined
+            }
+          >
+            <option value="">Select a community or member</option>
+            {communities.length > 0 ? (
+              <optgroup label="Your communities">
+                {communities.map((community) => (
+                  <option key={community.id} value={`COMMUNITY:${community.id}`}>
+                    {community.label}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            {members.length > 0 ? (
+              <optgroup label="Members of your communities">
+                {members.map((member) => (
+                  <option key={member.id} value={`USER:${member.id}`}>
+                    {member.label}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            <option value="GENERAL">Something else</option>
+          </select>
+          {actionData?.errors?.target && (
+            <div className="pt-1 text-danger-700" id="target-error">
+              {actionData.errors.target}
+            </div>
+          )}
+        </div>
+
         <div>
           <label
             htmlFor="reason"
@@ -166,11 +271,11 @@ export default function ReportPage() {
             name="evidence"
             rows={3}
             className="w-full rounded-md border border-gray-300 px-3 py-2 text-lg"
-            placeholder="Screenshots, links to specific messages, or other evidence that supports your report..."
+            placeholder="Links, dates, or quotes that support your report..."
           />
           <p className="mt-1 text-sm text-gray-500">
-            Include any screenshots, message links, or other evidence that
-            supports your report.
+            Text only. If you have screenshots, mention them here so an
+            administrator can ask you for them.
           </p>
         </div>
 
@@ -182,9 +287,6 @@ export default function ReportPage() {
             <li>• Your report will be reviewed by platform administrators</li>
             <li>• We may contact you for additional information</li>
             <li>• Appropriate action will be taken based on our guidelines</li>
-            <li>
-              • You will be notified of the outcome (while respecting privacy)
-            </li>
           </ul>
         </div>
 

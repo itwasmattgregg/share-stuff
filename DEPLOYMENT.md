@@ -48,9 +48,30 @@ Create an R2 bucket in the Cloudflare dashboard, then create an API token with r
 
 Get a free TMDB API key from [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api). Book ISBN lookup uses Open Library and does not need a key.
 
+### Public origin (`APP_ORIGIN`)
+
+Links in verification and password reset emails are built from `APP_ORIGIN`, never from the incoming request, so a forged `Host` header can't redirect them. `fly.toml` sets it to `https://share-stuff.com`.
+
+Any app deployed from the same `fly.toml` under a different hostname, including staging, must override it. A Fly secret takes precedence over `[env]`:
+
+```bash
+fly secrets set APP_ORIGIN="https://share-stuff-staging.fly.dev" --app share-stuff-staging
+```
+
+If `APP_ORIGIN` is empty, the request's hostname is used when it is listed in `APP_HOSTNAMES` (comma-separated; falls back to `TURNSTILE_HOSTNAMES`). In production, a request that matches neither fails instead of sending an untrusted link.
+
+### Rate limits
+
+| Form | Per IP + email | Per IP |
+| --- | --- | --- |
+| Login | 10 per 15 minutes (reset by a successful login) | 50 per 15 minutes |
+| Signup, forgot password, resend verification (combined) | 5 per hour | 20 per hour |
+
+Counts are kept in memory (`app/utils/rate-limit.server.ts`), so they reset on every deploy or restart and are not shared between machines. That works because the app runs on one machine; running more would need a shared store.
+
 ### Cloudflare Turnstile (signup spam protection)
 
-`/join` requires a successful Turnstile siteverify before creating an account.
+`/join` requires a successful Turnstile siteverify before creating an account. If `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET` or `TURNSTILE_HOSTNAMES` is missing, the page says signup is temporarily unavailable and the server logs a `[join]` warning once.
 
 1. Widget sitekey is already set in `fly.toml` as `TURNSTILE_SITEKEY` (public).
 2. Set the widget secret (never commit it):
@@ -130,11 +151,12 @@ Use port `465` with `SMTP_SECURE="true"` only if port 587 is blocked by your hos
 2. **Run database migrations:**
 
    ```bash
-   # Migrations run automatically via the release_command in fly.toml
+   # Migrations run automatically when the machine starts (start.sh)
    # If you need to run them manually:
    fly ssh console -C "npx prisma migrate deploy"
-   fly ssh console -C "npx prisma db seed"
    ```
+
+   Don't run the seed script in production: it creates a verified account with a publicly known password.
 
 3. **Open your app:**
 
@@ -154,14 +176,14 @@ The `fly.toml` file includes:
 - **Auto-scaling**: One Machine kept running (`min_machines_running = 1`); extras can stop when idle
 - **Health checks**: `/healthcheck` with a 60s startup grace period (migrate runs on boot because the SQLite volume is only on the app Machine)
 - **HTTPS**: Force enabled
-- **Release command**: Automatically runs database migrations
+- **Release command**: Runs `prisma migrate deploy` before the release; the migrations that count run on boot, where the volume is attached
 
 ### Monitoring
 
 - View logs: `fly logs`
 - SSH into app: `fly ssh console`
 - Check status: `fly status`
-- Scale app: `fly scale count 2`
+- Scale app: `fly scale memory 2048`. Keep a single machine: the SQLite volume and the rate limits are per machine
 
 ### Security Notes
 
@@ -180,4 +202,4 @@ The `fly.toml` file includes:
   - Cold starts need time for Prisma migrate (SQLite volume) before bind — grace period is 60s
   - Keep `min_machines_running = 1` so the Machine is not stopped between requests
   - Check logs around the failure for swap/migrate errors before `remix-serve` starts
-- For performance issues, consider scaling: `fly scale count 2`
+- For performance issues, give the machine more memory or CPU (`fly scale memory`, `fly scale vm`) rather than adding machines

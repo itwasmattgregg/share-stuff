@@ -42,26 +42,124 @@ export async function requireSuperAdmin({ userId }: { userId: string }) {
   return true;
 }
 
+/** A role change the actor isn't allowed to make. `message` is shown to them. */
+export class RoleChangeError extends Error {
+  constructor(message: string, readonly status: 400 | 403 | 404) {
+    super(message);
+  }
+}
 
-export async function promoteToAdmin({ userId }: { userId: string }) {
-  return prisma.user.update({
-    where: { id: userId },
-    data: { role: "ADMIN" },
+/**
+ * Only super admins change roles, never their own, and at least one super
+ * admin always remains (otherwise nobody could grant roles from the app).
+ */
+export async function changeUserRole({
+  actorId,
+  targetUserId,
+  role,
+}: {
+  actorId: string;
+  targetUserId: string;
+  role: UserRole;
+}) {
+  return prisma.$transaction(async (tx) => {
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      select: { role: true },
+    });
+    if (actor?.role !== "SUPER_ADMIN") {
+      throw new RoleChangeError("Only super admins can change roles.", 403);
+    }
+    if (actorId === targetUserId) {
+      throw new RoleChangeError("You can't change your own role.", 403);
+    }
+
+    const target = await tx.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+    if (!target) {
+      throw new RoleChangeError("User not found.", 404);
+    }
+
+    const updated = await tx.user.update({
+      where: { id: targetUserId },
+      data: { role },
+      select: { id: true, name: true, email: true, role: true },
+    });
+
+    // Counted after the write so two super admins demoting each other at the
+    // same time can't both succeed; throwing rolls the change back.
+    const superAdmins = await tx.user.count({ where: { role: "SUPER_ADMIN" } });
+    if (superAdmins === 0) {
+      throw new RoleChangeError(
+        "The last super admin can't be demoted.",
+        403
+      );
+    }
+
+    return updated;
   });
 }
 
-export async function promoteToSuperAdmin({ userId }: { userId: string }) {
-  return prisma.user.update({
-    where: { id: userId },
-    data: { role: "SUPER_ADMIN" },
+async function countApprovedMembers(communityIds: string[]) {
+  const rows = await prisma.communityMembership.groupBy({
+    by: ["communityId"],
+    where: { communityId: { in: communityIds }, status: "APPROVED" },
+    _count: { id: true },
   });
+  return new Map(rows.map((row) => [row.communityId, row._count.id]));
 }
 
-export async function demoteToUser({ userId }: { userId: string }) {
-  return prisma.user.update({
-    where: { id: userId },
-    data: { role: "USER" },
+export async function getCommunitiesForAdmin() {
+  const communities = await prisma.community.findMany({
+    include: { owner: { select: { id: true, name: true, email: true } } },
+    orderBy: { createdAt: "desc" },
   });
+  const memberCounts = await countApprovedMembers(
+    communities.map((community) => community.id)
+  );
+
+  return communities.map((community) => ({
+    ...community,
+    memberCount: memberCounts.get(community.id) ?? 0,
+  }));
 }
 
+export async function getCommunityForAdmin({ id }: { id: string }) {
+  const community = await prisma.community.findUnique({
+    where: { id },
+    include: {
+      owner: { select: { id: true, name: true, email: true } },
+      memberships: {
+        select: {
+          id: true,
+          status: true,
+          createdAt: true,
+          user: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+  if (!community) return null;
 
+  const memberIds = community.memberships
+    .filter((membership) => membership.status === "APPROVED")
+    .map((membership) => membership.user.id);
+
+  const [itemCount, reportCount] = await Promise.all([
+    // Items belong to people, not communities: this is everything visible here.
+    prisma.item.count({
+      where: { ownerId: { in: [...memberIds, community.ownerId] } },
+    }),
+    prisma.report.count({ where: { reportType: "COMMUNITY", targetId: id } }),
+  ]);
+
+  return {
+    ...community,
+    memberCount: memberIds.length,
+    itemCount,
+    reportCount,
+  };
+}

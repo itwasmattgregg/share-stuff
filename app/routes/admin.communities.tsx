@@ -2,33 +2,16 @@ import type { LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import { Link, useLoaderData } from "@remix-run/react";
 
-import { requireAdmin } from "~/models/admin.server";
+import ArchiveCommunityForm from "~/components/ArchiveCommunityForm";
+import { getCommunitiesForAdmin, requireAdmin } from "~/models/admin.server";
 import { requireUserId } from "~/session.server";
-import { prisma } from "~/db.server";
+import { formatAdminDate } from "~/utils/admin-date";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
   await requireAdmin({ userId });
 
-  const communities = await prisma.community.findMany({
-    include: {
-      owner: {
-        select: {
-          id: true,
-          email: true,
-          name: true,
-        },
-      },
-      _count: {
-        select: {
-          memberships: true,
-        },
-      },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  return json({ communities });
+  return json({ communities: await getCommunitiesForAdmin() });
 };
 
 export default function AdminCommunitiesPage() {
@@ -47,7 +30,7 @@ export default function AdminCommunitiesPage() {
           Community Management
         </h1>
         <p className="text-gray-600">
-          Monitor and manage communities across the platform.
+          View communities, and archive or restore them.
         </p>
       </div>
 
@@ -62,6 +45,11 @@ export default function AdminCommunitiesPage() {
             >
               <h3 className="text-lg font-semibold text-gray-800 mb-2">
                 {community.name}
+                {community.isArchived ? (
+                  <span className="ml-2 rounded-full bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700">
+                    Archived
+                  </span>
+                ) : null}
               </h3>
               {community.description && (
                 <p className="text-sm text-gray-600 mb-4">
@@ -70,23 +58,25 @@ export default function AdminCommunitiesPage() {
               )}
               <div className="space-y-2 text-sm text-gray-600">
                 <div>
-                  <strong>Owner:</strong> {community.owner.name || community.owner.email}
+                  <strong>Owner:</strong>{" "}
+                  {community.owner.name || community.owner.email}
                 </div>
                 <div>
-                  <strong>Members:</strong> {community._count.memberships}
+                  <strong>Members:</strong> {community.memberCount}
                 </div>
                 <div>
                   <strong>Created:</strong>{" "}
-                  {new Date(community.createdAt).toLocaleDateString()}
+                  {formatAdminDate(community.createdAt)}
                 </div>
               </div>
-              <div className="mt-4">
+              <div className="mt-4 flex items-center justify-between gap-4">
                 <Link
-                  to={`/communities/${community.id}`}
+                  to={`/admin/communities/${community.id}`}
                   className="text-sm text-primary-600 hover:text-primary-800"
                 >
-                  View Community →
+                  View details →
                 </Link>
+                <ArchiveCommunityForm community={community} />
               </div>
             </div>
           ))

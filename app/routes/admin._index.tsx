@@ -33,7 +33,7 @@ export default function AdminDashboardPage() {
             👥 User Management
           </h2>
           <p className="text-gray-600 mb-4">
-            View and manage platform users and their roles.
+            View platform users. Super admins can change roles.
           </p>
           <Link
             to="/admin/users"
@@ -48,7 +48,7 @@ export default function AdminDashboardPage() {
             🏘️ Community Management
           </h2>
           <p className="text-gray-600 mb-4">
-            Monitor and manage communities across the platform.
+            View communities, and archive or restore them.
           </p>
           <Link
             to="/admin/communities"
@@ -72,30 +72,6 @@ export default function AdminDashboardPage() {
             View Analytics
           </Link>
         </div>
-
-        <div className="bg-white border border-gray-200 rounded-lg p-6">
-          <h2 className="text-xl font-semibold text-gray-800 mb-3">
-            ⚙️ System Settings
-          </h2>
-          <p className="text-gray-600 mb-4">
-            Configure platform settings and preferences.
-          </p>
-          <Link
-            to="/admin/settings"
-            className="inline-block bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600"
-          >
-            System Settings
-          </Link>
-        </div>
-      </div>
-
-      <div className="mt-8">
-        <Link
-          to="/communities"
-          className="inline-block bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600"
-        >
-          Back to Communities
-        </Link>
       </div>
     </div>
   );
