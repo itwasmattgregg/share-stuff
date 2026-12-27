@@ -6,6 +6,8 @@ import {
   getItemLendingDisplay,
   getPendingRequestsOldestFirst,
   getQueuePositionForUser,
+  formatDueDate,
+  isLendingRequestOverdue,
   lendingRequestStatusConfirmation,
   parseOptionalDueDate,
 } from "./lending-request";
@@ -183,5 +185,40 @@ describe("lendingRequestStatusConfirmation", () => {
         itemName: "Cordless Drill",
       })
     ).toMatch(/marked as returned/i);
+  });
+});
+
+describe("isLendingRequestOverdue", () => {
+  const dueDate = "2025-06-15T12:00:00.000Z";
+
+  it("is not overdue until the due day has ended in every time zone", () => {
+    const request = { status: "BORROWED", dueDate };
+
+    expect(
+      isLendingRequestOverdue(request, new Date("2025-06-15T23:59:00.000Z"))
+    ).toBe(false);
+    expect(
+      isLendingRequestOverdue(request, new Date("2025-06-16T11:59:59.000Z"))
+    ).toBe(false);
+    expect(
+      isLendingRequestOverdue(request, new Date("2025-06-16T12:00:00.000Z"))
+    ).toBe(true);
+  });
+
+  it("only applies to borrowed requests with a due date", () => {
+    const now = new Date("2026-01-01T00:00:00.000Z");
+
+    for (const status of ["PENDING", "APPROVED", "RETURNED", "CANCELLED"]) {
+      expect(isLendingRequestOverdue({ status, dueDate }, now)).toBe(false);
+    }
+    expect(
+      isLendingRequestOverdue({ status: "BORROWED", dueDate: null }, now)
+    ).toBe(false);
+  });
+});
+
+describe("formatDueDate", () => {
+  it("formats the stored calendar day in UTC", () => {
+    expect(formatDueDate("2025-06-15T00:00:00.000Z")).toBe("Jun 15, 2025");
   });
 });

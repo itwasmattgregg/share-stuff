@@ -14,6 +14,7 @@ import {
   markItemManuallyCheckedOut,
   markLendingRequestBorrowed,
   notifyLendingRequestStatusChange,
+  notifyNextInQueue,
   updateLendingRequestForItemOwner,
 } from "~/models/item.server";
 import type { LendingStatus } from "~/models/item.server";
@@ -32,6 +33,7 @@ import {
   getItemLendingDisplay,
   getPendingRequestsOldestFirst,
   HOLDER_LENDING_STATUSES,
+  isLendingRequestOverdue,
   itemLendingBadgeClassName,
   lendingRequestStatusConfirmation,
   parseOptionalDueDate,
@@ -55,7 +57,16 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Unauthorized", { status: 403 });
   }
 
-  return json({ item });
+  const now = new Date();
+  const itemWithOverdue = {
+    ...item,
+    lendingRequests: item.lendingRequests.map((lendingRequest) => ({
+      ...lendingRequest,
+      isOverdue: isLendingRequestOverdue(lendingRequest, now),
+    })),
+  };
+
+  return json({ item: itemWithOverdue });
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -70,6 +81,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const requestId = formData.get("requestId");
   const intent = formData.get("intent");
   const status = formData.get("status");
+  const responseNote = formData.get("responseNote");
 
   const handleModelError = (error: Error) => {
     if (error.message === "Unauthorized") {
@@ -123,6 +135,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       itemId,
     }).catch(handleModelError);
 
+    await notifyNextInQueue({ itemId, ownerLink: `/items/${itemId}` });
+
     return redirectWithFlash(
       request,
       `/items/${itemId}`,
@@ -140,15 +154,13 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     const lendingRequest = await markLendingRequestBorrowed({
       userId,
       requestId,
+      itemId,
     }).catch(handleModelError);
 
     await notifyLendingRequestStatusChange({
       lendingRequest,
       status: "BORROWED",
-      links: {
-        requester: `/items/${itemId}`,
-        owner: `/items/${itemId}`,
-      },
+      ownerLink: `/items/${itemId}`,
     });
 
     return redirect(`/items/${itemId}`);
@@ -175,16 +187,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     itemId,
     requestId,
     status: status as LendingStatus,
+    responseNote: typeof responseNote === "string" ? responseNote : undefined,
     dueDate,
   }).catch(handleModelError);
 
   await notifyLendingRequestStatusChange({
     lendingRequest,
     status: status as LendingStatus,
-    links: {
-      requester: `/items/${itemId}`,
-      owner: `/items/${itemId}`,
-    },
+    ownerLink: `/items/${itemId}`,
   });
 
   return redirectWithFlash(
@@ -193,6 +203,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     successFlash(
       lendingRequestStatusConfirmation({
         status: status as LendingStatus,
+        previousStatus: lendingRequest.status,
         requesterName:
           lendingRequest.requester.name || lendingRequest.requester.email,
         itemName: lendingRequest.item.name,
@@ -202,17 +213,23 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
 };
 
 function DueDateText({
-  dueDate,
+  request,
 }: {
-  dueDate: Date | string | null | undefined;
+  request: { status: string; dueDate: string | null; isOverdue: boolean };
 }) {
-  if (!dueDate) {
+  if (!request.dueDate) {
     return null;
   }
 
   return (
     <p className="mt-1 text-xs text-gray-600">
-      Suggested return {formatDueDate(dueDate)}
+      {request.status === "BORROWED" ? "Due back" : "Suggested return"}{" "}
+      {formatDueDate(request.dueDate)}
+      {request.isOverdue ? (
+        <span className="ml-2 inline-flex rounded-full bg-danger-100 px-2 py-0.5 text-xs font-medium text-danger-800">
+          Overdue
+        </span>
+      ) : null}
     </p>
   );
 }
@@ -480,7 +497,7 @@ export default function ItemDetailPage() {
                             )}
                           </p>
                         ) : null}
-                        <DueDateText dueDate={borrowedRequest.dueDate} />
+                        <DueDateText request={borrowedRequest} />
                         {borrowedRequest.requestNote && (
                           <p className="mt-2 text-sm text-primary-800">
                             {borrowedRequest.requestNote}
@@ -545,45 +562,79 @@ export default function ItemDetailPage() {
                                 {request.requester.name ||
                                   request.requester.email}
                               </p>
-                              <DueDateText dueDate={request.dueDate} />
+                              <DueDateText request={request} />
                               {request.requestNote && (
                                 <p className="mt-2 text-sm text-gray-600">
                                   {request.requestNote}
                                 </p>
                               )}
                             </div>
-                            <Form method="post" action="?index" className="shrink-0">
-                              <input
-                                type="hidden"
-                                name="requestId"
-                                value={request.id}
-                              />
-                              <input
-                                type="hidden"
-                                name="intent"
-                                value="mark-borrowed"
-                              />
-                              <button
-                                type="submit"
-                                disabled={isNavigationSubmittingFields(
-                                  navigation,
-                                  {
+                            <div className="flex shrink-0 flex-col items-stretch gap-2">
+                              <Form method="post" action="?index">
+                                <input
+                                  type="hidden"
+                                  name="requestId"
+                                  value={request.id}
+                                />
+                                <input
+                                  type="hidden"
+                                  name="intent"
+                                  value="mark-borrowed"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={isNavigationSubmittingFields(
+                                    navigation,
+                                    {
+                                      requestId: request.id,
+                                      intent: "mark-borrowed",
+                                    }
+                                  )}
+                                  className={submitButtonClassName(
+                                    "w-full rounded-md bg-primary-600 px-3 py-2 text-sm text-white hover:bg-primary-700"
+                                  )}
+                                >
+                                  {isNavigationSubmittingFields(navigation, {
                                     requestId: request.id,
                                     intent: "mark-borrowed",
-                                  }
-                                )}
-                                className={submitButtonClassName(
-                                  "rounded-md bg-primary-600 px-3 py-2 text-sm text-white hover:bg-primary-700"
-                                )}
-                              >
-                                {isNavigationSubmittingFields(navigation, {
-                                  requestId: request.id,
-                                  intent: "mark-borrowed",
-                                })
-                                  ? "Saving…"
-                                  : "Mark as Borrowed"}
-                              </button>
-                            </Form>
+                                  })
+                                    ? "Saving…"
+                                    : "Mark as Borrowed"}
+                                </button>
+                              </Form>
+                              <Form method="post" action="?index">
+                                <input type="hidden" name="requestId" value={request.id} />
+                                <input type="hidden" name="status" value="REJECTED" />
+                                <button
+                                  type="submit"
+                                  disabled={isNavigationSubmittingFields(navigation, {
+                                    requestId: request.id,
+                                    status: "REJECTED",
+                                  })}
+                                  className={submitButtonClassName(
+                                    "w-full rounded-md bg-danger-500 px-3 py-2 text-sm text-white hover:bg-danger-700"
+                                  )}
+                                  onClick={(event) => {
+                                    if (
+                                      !confirm(
+                                        `Withdraw your approval for ${
+                                          request.requester.name || request.requester.email
+                                        }?`
+                                      )
+                                    ) {
+                                      event.preventDefault();
+                                    }
+                                  }}
+                                >
+                                  {isNavigationSubmittingFields(navigation, {
+                                    requestId: request.id,
+                                    status: "REJECTED",
+                                  })
+                                    ? "Withdrawing…"
+                                    : "Withdraw approval"}
+                                </button>
+                              </Form>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -621,7 +672,7 @@ export default function ItemDetailPage() {
                                   request.createdAt
                                 )}
                               </p>
-                              <DueDateText dueDate={request.dueDate} />
+                              <DueDateText request={request} />
                               {request.requestNote && (
                                 <p className="mt-2 text-sm text-gray-600">
                                   {request.requestNote}
@@ -676,7 +727,7 @@ export default function ItemDetailPage() {
                                     : "Approve"}
                                 </button>
                               </Form>
-                              <Form method="post" action="?index">
+                              <Form method="post" action="?index" className="space-y-2">
                                 <input
                                   type="hidden"
                                   name="requestId"
@@ -686,6 +737,19 @@ export default function ItemDetailPage() {
                                   type="hidden"
                                   name="status"
                                   value="REJECTED"
+                                />
+                                <label
+                                  htmlFor={`responseNote-${request.id}`}
+                                  className="block text-xs font-medium text-gray-700"
+                                >
+                                  Note to borrower if rejecting (optional)
+                                </label>
+                                <input
+                                  id={`responseNote-${request.id}`}
+                                  type="text"
+                                  name="responseNote"
+                                  maxLength={500}
+                                  className="w-full rounded-md border border-gray-300 px-2 py-1 text-xs"
                                 />
                                 <button
                                   type="submit"
@@ -752,7 +816,7 @@ export default function ItemDetailPage() {
                                 ? "Cancelled"
                                 : "Rejected"}
                             </p>
-                            <DueDateText dueDate={request.dueDate} />
+                            <DueDateText request={request} />
                           </div>
                           <span
                             className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${

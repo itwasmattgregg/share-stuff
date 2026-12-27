@@ -1,4 +1,4 @@
-import type { Item, LendingRequest } from "@prisma/client";
+import type { Item, LendingRequest, Prisma } from "@prisma/client";
 
 import { prisma } from "~/db.server";
 import { getUserCommunities } from "~/models/community.server";
@@ -500,15 +500,18 @@ export async function requestToBorrowItem({
  * and the owner has not manually checked it out to someone outside the system.
  * Pending requests keep it off the shelf so later borrowers join the queue.
  */
-export async function syncItemAvailability(itemId: string) {
+export async function syncItemAvailability(
+  itemId: string,
+  db: Prisma.TransactionClient = prisma
+) {
   const [blockingCount, item] = await Promise.all([
-    prisma.lendingRequest.count({
+    db.lendingRequest.count({
       where: {
         itemId,
         status: { in: UNAVAILABLE_LENDING_STATUSES },
       },
     }),
-    prisma.item.findUnique({
+    db.item.findUnique({
       where: { id: itemId },
       select: { checkedOutTo: true },
     }),
@@ -516,7 +519,7 @@ export async function syncItemAvailability(itemId: string) {
 
   const isManuallyCheckedOut = Boolean(item?.checkedOutTo?.trim());
 
-  return prisma.item.update({
+  return db.item.update({
     where: { id: itemId },
     data: { isAvailable: blockingCount === 0 && !isManuallyCheckedOut },
   });
@@ -667,31 +670,82 @@ export async function getLendingRequestsForUser({
   });
 }
 
+/**
+ * Applies a status transition and resyncs availability atomically. The no-op
+ * write comes first because it takes SQLite's write lock: concurrent changes
+ * then queue up behind it instead of failing when a read turns into a write,
+ * and two approvals for the same item can't both see it as free.
+ */
 export async function updateLendingRequestStatus({
   requestId,
+  itemId,
   status,
   responseNote,
   dueDate,
 }: {
   requestId: string;
+  itemId: string;
   status: LendingStatus;
   responseNote?: string;
   dueDate?: Date | null;
 }) {
-  const request = await prisma.lendingRequest.update({
-    where: { id: requestId },
-    data: {
-      status,
-      responseNote,
-      ...(dueDate !== undefined ? { dueDate } : {}),
-      ...(status === "BORROWED" ? { borrowedAt: new Date() } : {}),
-      ...(status === "RETURNED" ? { returnedAt: new Date() } : {}),
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`UPDATE "Item" SET "isAvailable" = "isAvailable" WHERE "id" = ${itemId}`;
+
+    const current = await tx.lendingRequest.findUnique({
+      where: { id: requestId },
+      select: { status: true },
+    });
+
+    if (
+      !current ||
+      !getAllowedLendingRequestStatusesForUpdate(status).includes(
+        current.status as LendingStatus
+      )
+    ) {
+      throw new Error("Invalid request status transition");
+    }
+
+    if (status === "APPROVED") {
+      const item = await tx.item.findUnique({
+        where: { id: itemId },
+        select: { checkedOutTo: true },
+      });
+
+      if (item?.checkedOutTo?.trim()) {
+        throw new Error(
+          "This item is checked out outside the system. Mark it returned first."
+        );
+      }
+
+      const existingHolder = await tx.lendingRequest.findFirst({
+        where: {
+          itemId,
+          id: { not: requestId },
+          status: { in: HOLDER_LENDING_STATUSES },
+        },
+      });
+
+      if (existingHolder) {
+        throw new Error(
+          "Another request is already approved or borrowed for this item"
+        );
+      }
+    }
+
+    await tx.lendingRequest.update({
+      where: { id: requestId },
+      data: {
+        status,
+        responseNote,
+        ...(dueDate !== undefined ? { dueDate } : {}),
+        ...(status === "BORROWED" ? { borrowedAt: new Date() } : {}),
+        ...(status === "RETURNED" ? { returnedAt: new Date() } : {}),
+      },
+    });
+
+    await syncItemAvailability(itemId, tx);
   });
-
-  await syncItemAvailability(request.itemId);
-
-  return request;
 }
 
 export function getAllowedLendingRequestStatusesForUpdate(
@@ -699,14 +753,16 @@ export function getAllowedLendingRequestStatusesForUpdate(
 ): LendingStatus[] {
   switch (targetStatus) {
     case "APPROVED":
-    case "REJECTED":
       return ["PENDING"];
+    // Declining a pending request, or withdrawing an approval before pickup.
+    case "REJECTED":
+      return ["PENDING", "APPROVED"];
     case "BORROWED":
       return ["APPROVED"];
     case "RETURNED":
       return ["BORROWED"];
     case "CANCELLED":
-      return ["PENDING"];
+      return ["PENDING", "APPROVED"];
     default:
       return [];
   }
@@ -729,13 +785,14 @@ export async function updateLendingRequestForItemOwner({
 }) {
   const allowedFromStatuses = getAllowedLendingRequestStatusesForUpdate(status);
 
-  if (allowedFromStatuses.length === 0) {
+  // Owners reject; only the borrower can cancel (see cancelLendingRequest).
+  if (status === "CANCELLED" || allowedFromStatuses.length === 0) {
     throw new Error("Invalid status");
   }
 
   const item = await prisma.item.findUnique({
     where: { id: itemId },
-    select: { id: true, ownerId: true, checkedOutTo: true },
+    select: { id: true, ownerId: true },
   });
 
   if (!item) {
@@ -771,32 +828,11 @@ export async function updateLendingRequestForItemOwner({
     throw new Error("Invalid request status transition");
   }
 
-  if (status === "APPROVED") {
-    if (item.checkedOutTo?.trim()) {
-      throw new Error(
-        "This item is checked out outside the system. Mark it returned first."
-      );
-    }
-
-    const existingHolder = await prisma.lendingRequest.findFirst({
-      where: {
-        itemId,
-        id: { not: requestId },
-        status: { in: HOLDER_LENDING_STATUSES },
-      },
-    });
-
-    if (existingHolder) {
-      throw new Error(
-        "Another request is already approved or borrowed for this item"
-      );
-    }
-  }
-
   await updateLendingRequestStatus({
     requestId,
+    itemId,
     status,
-    responseNote,
+    responseNote: responseNote?.trim() || undefined,
     dueDate,
   });
 
@@ -809,9 +845,12 @@ export async function updateLendingRequestForItemOwner({
 export async function markLendingRequestBorrowed({
   userId,
   requestId,
+  itemId,
 }: {
   userId: string;
   requestId: string;
+  /** When given, the request must be for this item. */
+  itemId?: string;
 }) {
   const lendingRequest = await prisma.lendingRequest.findUnique({
     where: { id: requestId },
@@ -828,7 +867,7 @@ export async function markLendingRequestBorrowed({
     },
   });
 
-  if (!lendingRequest) {
+  if (!lendingRequest || (itemId && lendingRequest.itemId !== itemId)) {
     throw new Error("Invalid request");
   }
 
@@ -845,6 +884,7 @@ export async function markLendingRequestBorrowed({
 
   await updateLendingRequestStatus({
     requestId,
+    itemId: lendingRequest.itemId,
     status: "BORROWED",
   });
 
@@ -852,7 +892,8 @@ export async function markLendingRequestBorrowed({
 }
 
 /**
- * A borrower can withdraw their own pending request; history is kept as CANCELLED.
+ * A borrower can withdraw their own request any time before pickup; history is
+ * kept as CANCELLED.
  */
 export async function cancelLendingRequest({
   userId,
@@ -884,34 +925,110 @@ export async function cancelLendingRequest({
     throw new Error("Unauthorized");
   }
 
-  if (lendingRequest.status !== "PENDING") {
-    throw new Error("Only pending requests can be cancelled");
+  if (
+    !getAllowedLendingRequestStatusesForUpdate("CANCELLED").includes(
+      lendingRequest.status as LendingStatus
+    )
+  ) {
+    throw new Error("Only pending or approved requests can be cancelled");
   }
 
   await updateLendingRequestStatus({
     requestId,
+    itemId: lendingRequest.itemId,
     status: "CANCELLED",
   });
 
   return lendingRequest;
 }
 
+/**
+ * When nobody holds the item any more, tells the oldest pending requester they
+ * are next and reminds the owner that someone is waiting. Does nothing while
+ * the item is still held or when the queue is empty.
+ */
+export async function notifyNextInQueue({
+  itemId,
+  ownerLink,
+  vacatedBy,
+}: {
+  itemId: string;
+  ownerLink: string;
+  /** A pending request that just left; only matters if it was at the front. */
+  vacatedBy?: { createdAt: Date };
+}) {
+  const item = await prisma.item.findUnique({
+    where: { id: itemId },
+    select: {
+      name: true,
+      ownerId: true,
+      checkedOutTo: true,
+      lendingRequests: {
+        where: { status: { in: ACTIVE_BORROWER_REQUEST_STATUSES } },
+        include: { requester: { select: { name: true, email: true } } },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  if (!item || item.checkedOutTo?.trim()) {
+    return;
+  }
+
+  const isHeld = item.lendingRequests.some((request) =>
+    HOLDER_LENDING_STATUSES.includes(request.status as LendingStatus)
+  );
+  const next = item.lendingRequests[0];
+
+  if (isHeld || !next) {
+    return;
+  }
+
+  if (vacatedBy && vacatedBy.createdAt > next.createdAt) {
+    return;
+  }
+
+  await createNotification({
+    userId: next.requesterId,
+    type: "QUEUE_ITEM_AVAILABLE",
+    title: "You're Next in Line",
+    message: `"${item.name}" is free and you're next in line. The owner can now approve your request.`,
+    link: "/lending",
+  });
+  await createNotification({
+    userId: item.ownerId,
+    type: "QUEUE_WAITING",
+    title: "Someone Is Waiting",
+    message: `"${item.name}" is free and ${
+      next.requester.name || next.requester.email
+    } is next in line. You can approve their request now.`,
+    link: ownerLink,
+  });
+}
+
+/**
+ * `lendingRequest` is the record as it was before the change, so its status is
+ * the one being moved away from. Requesters are always sent to /lending: item
+ * pages can be owner-only or in a community they don't belong to.
+ */
 export async function notifyLendingRequestStatusChange({
   lendingRequest,
   status,
-  links,
+  ownerLink,
 }: {
   lendingRequest: {
     requesterId: string;
     itemOwnerId: string;
+    itemId: string;
+    status: string;
+    createdAt: Date;
     item: { name: string };
   };
   status: LendingStatus;
-  links: {
-    requester: string;
-    owner: string;
-  };
+  ownerLink: string;
 }) {
+  const requesterLink = "/lending";
+  const wasApproved = lendingRequest.status === "APPROVED";
   const itemName = lendingRequest.item.name;
 
   if (status === "APPROVED") {
@@ -920,15 +1037,17 @@ export async function notifyLendingRequestStatusChange({
       type: "LENDING_APPROVED",
       title: "Ready for Pickup",
       message: `Your request to borrow "${itemName}" was approved. It's ready to collect.`,
-      link: links.requester,
+      link: requesterLink,
     });
   } else if (status === "REJECTED") {
     await createNotification({
       userId: lendingRequest.requesterId,
       type: "LENDING_REJECTED",
-      title: "Lending Request Rejected",
-      message: `Your request to borrow "${itemName}" has been rejected.`,
-      link: links.requester,
+      title: wasApproved ? "Approval Withdrawn" : "Lending Request Rejected",
+      message: wasApproved
+        ? `The owner withdrew their approval of your request to borrow "${itemName}".`
+        : `Your request to borrow "${itemName}" has been rejected.`,
+      link: requesterLink,
     });
   } else if (status === "BORROWED") {
     await createNotification({
@@ -936,14 +1055,14 @@ export async function notifyLendingRequestStatusChange({
       type: "ITEM_BORROWED",
       title: "Item Marked as Borrowed",
       message: `"${itemName}" has been marked as borrowed.`,
-      link: links.requester,
+      link: requesterLink,
     });
     await createNotification({
       userId: lendingRequest.itemOwnerId,
       type: "ITEM_BORROWED",
       title: "Item Borrowed",
       message: `Someone has borrowed "${itemName}".`,
-      link: links.owner,
+      link: ownerLink,
     });
   } else if (status === "RETURNED") {
     await createNotification({
@@ -951,22 +1070,33 @@ export async function notifyLendingRequestStatusChange({
       type: "ITEM_RETURNED",
       title: "Item Returned",
       message: `"${itemName}" has been marked as returned.`,
-      link: links.requester,
+      link: requesterLink,
     });
     await createNotification({
       userId: lendingRequest.itemOwnerId,
       type: "ITEM_RETURNED",
       title: "Item Returned",
       message: `"${itemName}" has been returned.`,
-      link: links.owner,
+      link: ownerLink,
     });
   } else if (status === "CANCELLED") {
     await createNotification({
       userId: lendingRequest.itemOwnerId,
       type: "LENDING_CANCELLED",
       title: "Borrow Request Cancelled",
-      message: `A borrow request for "${itemName}" was cancelled.`,
-      link: links.owner,
+      message: wasApproved
+        ? `The borrower you approved for "${itemName}" cancelled before pickup.`
+        : `A borrow request for "${itemName}" was cancelled.`,
+      link: ownerLink,
+    });
+  }
+
+  if (["RETURNED", "REJECTED", "CANCELLED"].includes(status)) {
+    await notifyNextInQueue({
+      itemId: lendingRequest.itemId,
+      ownerLink,
+      vacatedBy:
+        lendingRequest.status === "PENDING" ? lendingRequest : undefined,
     });
   }
 }
