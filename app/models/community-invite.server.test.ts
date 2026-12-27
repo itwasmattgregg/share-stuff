@@ -9,6 +9,7 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(),
   },
   communityMembership: {
+    findUnique: vi.fn(),
     upsert: vi.fn(),
   },
 }));
@@ -103,7 +104,25 @@ describe("joinCommunityViaInvite", () => {
       communityId: "community-1",
     });
 
-    expect(result.alreadyMember).toBe(true);
+    expect(result.status).toBe("already-member");
+    expect(prismaMock.communityMembership.upsert).not.toHaveBeenCalled();
+  });
+
+  it("does not let an invite override a rejection", async () => {
+    prismaMock.community.findUnique.mockResolvedValue({
+      ownerId: "owner-1",
+      isArchived: false,
+    });
+    prismaMock.communityMembership.findUnique.mockResolvedValueOnce({
+      status: "REJECTED",
+    });
+
+    const result = await joinCommunityViaInvite({
+      userId: "user-1",
+      communityId: "community-1",
+    });
+
+    expect(result.status).toBe("blocked");
     expect(prismaMock.communityMembership.upsert).not.toHaveBeenCalled();
   });
 

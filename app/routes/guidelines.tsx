@@ -150,7 +150,10 @@ export default function GuidelinesPage() {
                 </li>
                 <li>Meet in safe, public places when exchanging items</li>
                 <li>Trust your instincts and report concerning behavior</li>
-                <li>Use the platform's privacy controls appropriately</li>
+                <li>
+                  Leave a community from your profile if you no longer feel
+                  comfortable there
+                </li>
               </ul>
             </div>
           </div>
@@ -223,7 +226,7 @@ export default function GuidelinesPage() {
                 <li>Read and follow your community's specific rules</li>
                 <li>Respect the community creator's decisions</li>
                 <li>Report violations to community creators</li>
-                <li>Contribute positively to community discussions</li>
+                <li>Share items and return what you borrow</li>
                 <li>Help maintain a welcoming environment</li>
               </ul>
             </div>
@@ -249,9 +252,9 @@ export default function GuidelinesPage() {
               </p>
               <p>
                 <strong>Platform-Level Enforcement:</strong> For serious
-                violations like harassment or discrimination, the platform
-                administrators may suspend or ban users from the entire
-                platform.
+                violations like harassment or discrimination, submit a report.
+                Platform administrators review reports and decide what to do
+                case by case.
               </p>
               <p>
                 <strong>Reporting:</strong> If you experience or witness
@@ -295,7 +298,7 @@ export default function GuidelinesPage() {
         <section className="text-center text-gray-600">
           <p>
             These guidelines are living documents that may be updated as our
-            community grows. Last updated: {new Date().toLocaleDateString()}
+            community grows. Last updated: December 27, 2026
           </p>
         </section>
       </div>
