@@ -10,13 +10,14 @@ import {
 
 import {
   getItem,
+  LendingBlockedError,
   notifyLendingRequestStatusChange,
   updateLendingRequestForItemOwner,
 } from "~/models/item.server";
 import type { LendingStatus } from "~/models/item.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
 import { formatLendingRequestDateTime } from "~/utils";
-import { successFlash } from "~/utils/flash";
+import { errorFlash, successFlash } from "~/utils/flash";
 import {
   isNavigationSubmittingFields,
   submitButtonClassName,
@@ -25,6 +26,7 @@ import {
   formatDueDate,
   formatDueDateInputValue,
   getPendingRequestsOldestFirst,
+  getQueueBlockedReason,
   HOLDER_LENDING_STATUSES,
   isLendingRequestOverdue,
   lendingRequestStatusConfirmation,
@@ -98,7 +100,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     status: status as LendingStatus,
     responseNote: typeof responseNote === "string" ? responseNote : undefined,
     dueDate,
-  }).catch((error: Error) => {
+  }).catch(async (error: Error) => {
+    if (error instanceof LendingBlockedError) {
+      throw await redirectWithFlash(
+        request,
+        `/communities/${params.communityId}/items/${itemId}/requests`,
+        errorFlash(error.message)
+      );
+    }
     if (error.message === "Unauthorized") {
       throw new Response("Unauthorized", { status: 403 });
     }
@@ -181,6 +190,10 @@ export default function ItemRequestsPage() {
         request.status as (typeof HOLDER_LENDING_STATUSES)[number]
       )
     );
+  const queueBlockedReason = getQueueBlockedReason({
+    hasHolder,
+    ownerUnavailable: data.item.ownerUnavailable,
+  });
 
   return (
     <div className="max-w-4xl">
@@ -199,13 +212,21 @@ export default function ItemRequestsPage() {
       {pendingRequests.length > 0 && (
         <div className="mb-8">
           <h3 className="text-lg font-semibold mb-4">Pending Requests</h3>
-          {hasHolder ? (
-            <p className="mb-4 text-sm text-gray-600">
-              Approve is unavailable while this item is checked out, ready for
-              pickup, or borrowed. Mark that one returned, or withdraw its
-              approval, first.
-            </p>
-          ) : null}
+          <p className="mb-4 text-sm text-gray-600">
+            {queueBlockedReason ??
+              "First come, first served. To skip someone, reject their request."}
+            {data.item.ownerUnavailable ? (
+              <>
+                {" "}
+                <Link
+                  to={`/items/${data.item.id}`}
+                  className="font-medium text-primary-600 hover:text-primary-800"
+                >
+                  Manage item
+                </Link>
+              </>
+            ) : null}
+          </p>
           <div className="space-y-4">
             {pendingRequests.map((request, index) => (
               <div
@@ -253,7 +274,8 @@ export default function ItemRequestsPage() {
                       <button
                         type="submit"
                         disabled={
-                          hasHolder ||
+                          queueBlockedReason !== null ||
+                          index > 0 ||
                           isNavigationSubmittingFields(navigation, {
                             requestId: request.id,
                             status: "APPROVED",
@@ -270,6 +292,11 @@ export default function ItemRequestsPage() {
                           ? "Approving…"
                           : "Approve"}
                       </button>
+                      {index > 0 ? (
+                        <p className="text-xs text-gray-600">
+                          Approve or decline #1 first
+                        </p>
+                      ) : null}
                     </Form>
                     <Form method="post" className="space-y-2">
                       <input

@@ -9,6 +9,7 @@ import {
   getActiveBorrowerRequestForUser,
   getMemberDisplayName,
   isItemVisibleInCommunity,
+  LendingBlockedError,
   requestToBorrowItem,
   toViewerItem,
 } from "~/models/item.server";
@@ -110,6 +111,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       );
     }
 
+    if (error instanceof LendingBlockedError) {
+      return redirectWithFlash(
+        request,
+        `/communities/${communityId}/items/${itemId}`,
+        errorFlash(error.message)
+      );
+    }
+
     throw error;
   }
 
@@ -140,10 +149,30 @@ export default function RequestBorrowPage() {
   const lendingDisplay = getItemLendingDisplay(
     data.item.lendingRequests,
     data.item.isAvailable,
-    data.item.checkedOutTo
+    data.item.checkedOutTo,
+    data.item.ownerUnavailable
   );
   const dueDateError =
     actionData && "errors" in actionData ? actionData.errors.dueDate : undefined;
+
+  if (data.item.ownerUnavailable) {
+    return (
+      <div className="max-w-2xl">
+        <h2 className="text-xl sm:text-2xl font-bold">
+          Not available right now
+        </h2>
+        <p className="mt-2 text-gray-600">
+          {`${data.item.owner.name} isn't taking new requests for "${data.item.name}" at the moment. Check back later.`}
+        </p>
+        <Link
+          to={`/communities/${data.communityId}/items/${data.item.id}`}
+          className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-md border border-gray-300 bg-white px-6 py-3 text-base font-medium text-gray-700 hover:bg-gray-50"
+        >
+          Back to item
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-2xl">
@@ -160,8 +189,9 @@ export default function RequestBorrowPage() {
               {lendingDisplay.tone === "queued"
                 ? "in a queue"
                 : lendingDisplay.label.toLowerCase()}
-              , but you can still request it. You'll be added to the queue and
-              notified when it becomes available.
+              , but you can still request it. The queue is first come, first
+              served: you'll be #{lendingDisplay.pendingCount + 1} in line and
+              notified when it's your turn.
             </p>
           </div>
         )}
@@ -276,6 +306,10 @@ export default function RequestBorrowPage() {
         </h4>
         <ul className="mt-2 text-sm text-primary-700 space-y-1">
           <li>• The item owner will receive your request</li>
+          <li>
+            • Requests are first come, first served, so anyone ahead of you is
+            answered first
+          </li>
           <li>• They can approve or decline your request</li>
           <li>• You'll be notified of their decision</li>
           <li>• If approved, you can arrange pickup with the owner</li>
