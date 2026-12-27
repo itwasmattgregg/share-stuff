@@ -48,6 +48,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     blockedReason = `You're already a member of ${community.name}.`;
   } else if (existingStatus === "PENDING") {
     blockedReason = `Your request to join ${community.name} is already waiting for approval.`;
+  } else if (existingStatus === "REJECTED") {
+    blockedReason = `The owner of ${community.name} isn't accepting a request from you right now.`;
   } else if (community.isArchived) {
     blockedReason = `${community.name} has been archived and isn't taking new members.`;
   }
@@ -117,6 +119,7 @@ export default function BrowseCommunitiesPage() {
             const isOwner = community.owner.id === data.userId;
             const isMember = isOwner || membership?.status === "APPROVED";
             const isPending = !isOwner && membership?.status === "PENDING";
+            const isRejected = !isOwner && membership?.status === "REJECTED";
 
             return (
               <div
@@ -161,6 +164,10 @@ export default function BrowseCommunitiesPage() {
                   ) : isPending ? (
                     <span className="text-sm text-neutral-500 italic">
                       Awaiting approval
+                    </span>
+                  ) : isRejected ? (
+                    <span className="text-sm text-neutral-500 italic">
+                      Not accepting requests
                     </span>
                   ) : (
                     <Form method="post">

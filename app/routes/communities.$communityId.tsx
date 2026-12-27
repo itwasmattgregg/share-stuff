@@ -156,6 +156,14 @@ export default function CommunityPage() {
                 Manage Community
               </Link>
             )}
+            {!data.isOwner && (
+              <Link
+                to="/profile#communities"
+                className="ml-auto text-sm font-medium text-neutral-500 underline hover:text-neutral-700"
+              >
+                Leave community
+              </Link>
+            )}
           </div>
 
           {shareData && (
