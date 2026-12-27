@@ -28,6 +28,8 @@ export async function ensureTestDatabase() {
 
 export async function resetDatabase() {
   await prisma.$transaction([
+    prisma.adminAuditLog.deleteMany(),
+    prisma.pushSubscription.deleteMany(),
     prisma.notification.deleteMany(),
     prisma.lendingRequest.deleteMany(),
     prisma.item.deleteMany(),

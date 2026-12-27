@@ -112,3 +112,6 @@ Thumbs.db
 # Cypress artifacts
 cypress/screenshots/
 cypress/videos/
+
+# Local agent worktrees
+.claude/worktrees/
