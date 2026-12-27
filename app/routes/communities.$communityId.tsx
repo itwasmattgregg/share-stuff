@@ -10,6 +10,7 @@ import {
 } from "~/models/community-access.server";
 import { requireUserId } from "~/session.server";
 import { formatLendingRequestDateTime } from "~/utils";
+import { getAppOrigin } from "~/utils/origin.server";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
@@ -43,7 +44,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     createdById: userId,
   });
 
-  const origin = new URL(request.url).origin;
+  const origin = getAppOrigin(request);
 
   return json({
     inviteUrl: `${origin}/invite/${invite.token}`,
