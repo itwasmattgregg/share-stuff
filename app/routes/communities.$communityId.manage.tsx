@@ -31,6 +31,7 @@ import {
   isNavigationSubmittingFields,
   submitButtonClassName,
 } from "~/utils/form-submission";
+import { formatShortDate } from "~/utils";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
@@ -483,7 +484,7 @@ export default function CommunityManagePage() {
                       </h4>
                       <p className="text-sm text-gray-600">
                         Requested on{" "}
-                        {new Date(membership.createdAt).toLocaleDateString()}
+                        {formatShortDate(membership.createdAt)}
                       </p>
                     </div>
                     <div className="ml-4 flex space-x-2">
@@ -599,7 +600,7 @@ export default function CommunityManagePage() {
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {new Date(membership.createdAt).toLocaleDateString()}
+                      {formatShortDate(membership.createdAt)}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
                       {membership.userId === data.community.ownerId ? (
