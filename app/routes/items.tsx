@@ -4,6 +4,7 @@ import { Link, Outlet, useLoaderData, useLocation } from "@remix-run/react";
 
 import Layout from "~/components/Layout";
 import ItemPhoto from "~/components/ItemPhoto";
+import PendingUploads from "~/components/PendingUploads";
 import TagFilterBar from "~/components/TagFilterBar";
 import TagPills from "~/components/TagPills";
 import { getUserItems } from "~/models/item.server";
@@ -56,6 +57,8 @@ export default function ItemsPage() {
           + Add Item
         </Link>
       </div>
+
+      {isIndexPage ? <PendingUploads className="mb-6" /> : null}
 
       {isIndexPage && !hasItems ? (
         <div className="bg-white border border-neutral-200 rounded-lg p-12 text-center">
@@ -210,6 +213,8 @@ export default function ItemsPage() {
 
             <div className="flex-1 min-w-0">
               <Outlet />
+              {/* Under the form, so saving an item doesn't push it down. */}
+              {isNewPage ? <PendingUploads className="mt-8 max-w-2xl" /> : null}
             </div>
           </div>
         </>

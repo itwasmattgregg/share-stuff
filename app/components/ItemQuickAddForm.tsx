@@ -2,6 +2,8 @@ import { Form, useNavigation } from "@remix-run/react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import ItemPhotoField from "~/components/ItemPhotoField";
+import { SAVES_OFFLINE_ATTRIBUTE } from "~/components/OfflineBanner";
+import { useOfflineQueue } from "~/components/OfflineQueueProvider";
 import TagInput from "~/components/TagInput";
 import {
   ITEM_CATEGORIES,
@@ -12,6 +14,9 @@ import {
   normalizeIsbn,
 } from "~/utils/item-form";
 import { submitButtonClassName } from "~/utils/form-submission";
+import { draftFromForm, rememberSubmit } from "~/utils/offline-draft";
+import { useOptionalUser } from "~/utils";
+import { useOnlineStatus } from "~/utils/use-online-status";
 
 type LookupResult = {
   title: string;
@@ -69,6 +74,22 @@ export default function ItemQuickAddForm({
   const [lookupResults, setLookupResults] = useState<LookupResult[]>([]);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [savedOffline, setSavedOffline] = useState<{
+    id: string;
+    name: string;
+    withoutPhoto: boolean;
+  } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const requestIdRef = useRef<HTMLInputElement>(null);
+
+  const isOnline = useOnlineStatus();
+  const queue = useOfflineQueue();
+  const user = useOptionalUser();
+  // Once uploaded, the toast takes over from this message.
+  const showSavedOffline =
+    savedOffline !== null &&
+    queue.items.some((item) => item.clientRequestId === savedOffline.id);
 
   const isSubmitting = navigation.state === "submitting";
   const submittingIntent = navigation.formData?.get("intent");
@@ -89,21 +110,78 @@ export default function ItemQuickAddForm({
     }
   }, [startingCategory]);
 
+  // Keeps the category so rapid book/movie adds stay in context.
+  function resetForNextItem() {
+    formKeyRef.current += 1;
+    setFormKey(formKeyRef.current);
+    setName("");
+    setDescription("");
+    setIsbn("");
+    setPhotoUrl(null);
+    setLookupResults([]);
+    setLookupError(null);
+    setShowDetails(false);
+  }
+
   useEffect(() => {
     if (recentlyAddedName) {
-      formKeyRef.current += 1;
-      setFormKey(formKeyRef.current);
-      setName("");
-      setDescription("");
-      setIsbn("");
-      setPhotoUrl(null);
-      setLookupResults([]);
-      setLookupError(null);
-      setShowDetails(false);
-      // Keep category so rapid book/movie adds stay in context.
+      resetForNextItem();
+      setSavedOffline(null);
       window.setTimeout(() => nameRef.current?.focus(), 0);
     }
   }, [recentlyAddedName]);
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    setSaveError(null);
+    const form = event.currentTarget;
+
+    if (navigator.onLine) {
+      const formData = new FormData(form);
+      if (user && requestIdRef.current) {
+        requestIdRef.current.value = rememberSubmit(formData, user.id);
+      }
+      return;
+    }
+
+    event.preventDefault();
+    if (!queue.canSave || isSaving) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const addAnother =
+      submitter instanceof HTMLButtonElement &&
+      submitter.value === "add-another";
+    void saveOffline(new FormData(form), addAnother);
+  }
+
+  async function saveOffline(formData: FormData, addAnother: boolean) {
+    setIsSaving(true);
+    try {
+      const { draft, photoFailed } = await draftFromForm(formData);
+      if (!draft.name) {
+        setSaveError("Item name is required");
+        nameRef.current?.focus();
+        return;
+      }
+      const { item, photoDropped } = await queue.save(draft);
+      setSavedOffline({
+        id: item.clientRequestId,
+        name: item.name,
+        withoutPhoto: photoFailed || photoDropped,
+      });
+      resetForNextItem();
+      if (addAnother) {
+        window.setTimeout(() => nameRef.current?.focus(), 0);
+      } else {
+        setCategory("");
+        window.scrollTo({ top: 0 });
+      }
+    } catch {
+      setSaveError(
+        "This couldn't be saved on your device. What you entered is still here, so you can add it once you're back online."
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   useEffect(() => {
     setLookupResults([]);
@@ -111,7 +189,7 @@ export default function ItemQuickAddForm({
   }, [category]);
 
   useEffect(() => {
-    if (!showMovieTools || !movieLookupEnabled) {
+    if (!showMovieTools || !movieLookupEnabled || !isOnline) {
       return;
     }
 
@@ -153,10 +231,10 @@ export default function ItemQuickAddForm({
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [name, showMovieTools, movieLookupEnabled]);
+  }, [name, showMovieTools, movieLookupEnabled, isOnline]);
 
   useEffect(() => {
-    if (!showBookTools) {
+    if (!showBookTools || !isOnline) {
       return;
     }
 
@@ -201,9 +279,10 @@ export default function ItemQuickAddForm({
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [name, isbn, showBookTools]);
+  }, [name, isbn, showBookTools, isOnline]);
 
   async function lookupIsbn() {
+    if (!isOnline) return;
     const normalized = normalizeIsbn(isbn);
     if (!isValidIsbn(normalized)) {
       setLookupError("Enter a valid 10- or 13-digit ISBN.");
@@ -269,7 +348,26 @@ export default function ItemQuickAddForm({
         Name is enough. Add details only when you want them.
       </p>
 
-      {recentlyAddedName ? (
+      {!isOnline ? (
+        <p className="mt-4 rounded-md border border-warning-200 bg-warning-50 px-4 py-3 text-sm text-warning-800">
+          {queue.canSave
+            ? "You're offline. Items you add are saved on this device and upload when you're back online."
+            : "You're offline, and this browser doesn't let ShareStuff save items on the device. You can add this once you're back online."}
+        </p>
+      ) : null}
+
+      {showSavedOffline ? (
+        <div
+          className="mt-4 rounded-md border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800"
+          role="status"
+        >
+          <span className="font-medium">{savedOffline.name}</span> is saved on
+          this device and will upload when you're back online.
+          {savedOffline.withoutPhoto
+            ? " There wasn't room for its photo, or it couldn't be read, so add that later."
+            : ""}
+        </div>
+      ) : recentlyAddedName ? (
         <div
           className="mt-4 rounded-md border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800"
           role="status"
@@ -284,7 +382,10 @@ export default function ItemQuickAddForm({
         method="post"
         encType="multipart/form-data"
         className="mt-6 space-y-5"
+        onSubmit={handleSubmit}
+        {...(queue.canSave ? { [SAVES_OFFLINE_ATTRIBUTE]: "" } : null)}
       >
+        <input ref={requestIdRef} type="hidden" name="clientRequestId" />
         <div>
           <label
             htmlFor="category"
@@ -317,12 +418,16 @@ export default function ItemQuickAddForm({
           <input type="hidden" name="category" value={category} />
           {showBookTools ? (
             <p className="mt-2 text-sm text-gray-500">
-              Tip: paste an ISBN to auto-fill title and details.
+              {isOnline
+                ? "Tip: paste an ISBN to auto-fill title and details."
+                : "ISBN lookup needs a connection. Type the title in below."}
             </p>
           ) : null}
           {showMovieTools ? (
             <p className="mt-2 text-sm text-gray-500">
-              {movieLookupEnabled
+              {!isOnline
+                ? "Movie lookup needs a connection. Type the title in below."
+                : movieLookupEnabled
                 ? "Start typing a title to search movies and fill details."
                 : "Set TMDB_API_KEY to enable movie title lookup."}
             </p>
@@ -343,6 +448,7 @@ export default function ItemQuickAddForm({
                 id="isbn"
                 name="isbn"
                 type="text"
+                disabled={!isOnline}
                 inputMode="numeric"
                 autoComplete="off"
                 value={isbn}
@@ -354,12 +460,12 @@ export default function ItemQuickAddForm({
                   }
                 }}
                 placeholder="9780140328721"
-                className="w-full rounded-md border border-gray-300 px-3 py-3 text-base min-h-[44px]"
+                className="w-full rounded-md border border-gray-300 px-3 py-3 text-base min-h-[44px] disabled:bg-gray-100"
               />
               <button
                 type="button"
                 onClick={() => void lookupIsbn()}
-                disabled={isLookingUp}
+                disabled={isLookingUp || !isOnline}
                 className="w-full sm:w-auto rounded-md border border-primary-300 bg-primary-50 px-4 py-3 text-base font-medium text-primary-800 hover:bg-primary-100 min-h-[44px] disabled:opacity-60"
               >
                 {isLookingUp ? "Looking up…" : "Look up"}
@@ -534,6 +640,12 @@ export default function ItemQuickAddForm({
           )}
         </div>
 
+        {saveError ? (
+          <p className="text-sm text-danger-700" role="alert">
+            {saveError}
+          </p>
+        ) : null}
+
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2">
           <button
             type="button"
@@ -546,7 +658,7 @@ export default function ItemQuickAddForm({
             type="submit"
             name="intent"
             value="add"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isSaving}
             className={submitButtonClassName(
               "w-full sm:w-auto rounded-md border border-success-600 bg-white px-6 py-3 text-base font-medium text-success-700 hover:bg-success-50 min-h-[44px]"
             )}
@@ -557,7 +669,7 @@ export default function ItemQuickAddForm({
             type="submit"
             name="intent"
             value="add-another"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isSaving}
             className={submitButtonClassName(
               "w-full sm:w-auto rounded-md bg-success-500 px-6 py-3 text-base font-medium text-white hover:bg-success-700 min-h-[44px]"
             )}

@@ -405,6 +405,12 @@ export async function getUserItems({
   });
 }
 
+/**
+ * With a `clientRequestId` (generated in the browser) this is idempotent: the
+ * owner sending the same id again gets the item they already created. An id
+ * already used by someone else fails on the unique constraint instead of
+ * revealing or touching that item.
+ */
 export async function createItem({
   name,
   description,
@@ -413,6 +419,7 @@ export async function createItem({
   photoKey,
   photoUrl,
   ownerId,
+  clientRequestId,
 }: {
   name: string;
   description?: string;
@@ -421,18 +428,33 @@ export async function createItem({
   photoKey?: string;
   photoUrl?: string | null;
   ownerId: string;
+  clientRequestId?: string;
 }) {
-  return prisma.item.create({
-    data: {
-      name,
-      description,
-      category,
-      condition,
-      photoKey,
-      photoUrl,
-      ownerId,
-    },
-  });
+  try {
+    return await prisma.item.create({
+      data: {
+        name,
+        description,
+        category,
+        condition,
+        photoKey,
+        photoUrl,
+        ownerId,
+        clientRequestId,
+      },
+    });
+  } catch (error) {
+    // Relying on the constraint rather than looking first also covers two
+    // copies of the same request racing each other.
+    const isDuplicate = (error as { code?: string }).code === "P2002";
+    if (!isDuplicate || !clientRequestId) throw error;
+
+    const existing = await prisma.item.findFirst({
+      where: { clientRequestId, ownerId },
+    });
+    if (!existing) throw error;
+    return existing;
+  }
 }
 
 export async function updateItem({
