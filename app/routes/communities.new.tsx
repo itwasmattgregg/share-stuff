@@ -140,7 +140,7 @@ export default function NewCommunityPage() {
               checked={isListed}
               label="List in Discover"
               type="button"
-              className="mt-0.5"
+              className="mt-0.5 before:absolute before:inset-x-0 before:-inset-y-2.5"
               onClick={() => setIsListed(!isListed)}
             />
           </div>
