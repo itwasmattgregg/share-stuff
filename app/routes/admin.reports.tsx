@@ -10,6 +10,7 @@ import {
 } from "~/models/report.server";
 import { requireUserId } from "~/session.server";
 import { prisma } from "~/db.server";
+import { formatAdminDate, formatAdminTime } from "~/utils/admin-date";
 
 const STATUS_FILTERS = [
   "ALL",
@@ -20,6 +21,12 @@ const STATUS_FILTERS = [
 ] as const;
 
 type ReportStatus = "PENDING" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
+
+const REPORT_TYPE_LABELS: Record<string, string> = {
+  USER: "Member",
+  COMMUNITY: "Community",
+  GENERAL: "Something else",
+};
 
 function statusBadgeClass(status: string) {
   switch (status) {
@@ -193,9 +200,9 @@ export default function AdminReportsPage() {
                 {data.reports.map((report) => (
                   <tr key={report.id} className="align-top">
                     <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {new Date(report.createdAt).toLocaleDateString()}
+                      {formatAdminDate(report.createdAt)}
                       <div className="text-xs text-gray-400">
-                        {new Date(report.createdAt).toLocaleTimeString()}
+                        {formatAdminTime(report.createdAt)}
                       </div>
                     </td>
                     <td className="px-4 py-4 text-sm">
@@ -206,9 +213,19 @@ export default function AdminReportsPage() {
                     </td>
                     <td className="px-4 py-4 text-sm">
                       <div className="font-medium text-gray-900">
-                        {report.reportType}
+                        {REPORT_TYPE_LABELS[report.reportType] ??
+                          report.reportType}
                       </div>
-                      <div className="text-gray-500">{report.targetLabel}</div>
+                      {report.targetLink ? (
+                        <Link
+                          to={report.targetLink}
+                          className="text-primary-600 hover:text-primary-800"
+                        >
+                          {report.targetLabel}
+                        </Link>
+                      ) : (
+                        <div className="text-gray-500">{report.targetLabel}</div>
+                      )}
                     </td>
                     <td className="px-4 py-4 text-sm text-gray-700 max-w-xs">
                       <div className="font-medium">{report.reason}</div>

@@ -10,6 +10,9 @@ primary_region = "sjc"  # San Jose, California
   NODE_ENV = "production"
   HOST = "0.0.0.0"
   PORT = "8080"
+  # Origin for links in emails. An app deployed under another hostname (such as
+  # staging) must override it: fly secrets set APP_ORIGIN=... --app <name>
+  APP_ORIGIN = "https://share-stuff.com"
   # Public Turnstile sitekey + production frontend hostnames (no localhost).
   TURNSTILE_SITEKEY = "0x4AAAAAAFnI9rGJ5idY4yjl"
   TURNSTILE_HOSTNAMES = "share-stuff.com,share-stuff.fly.dev"

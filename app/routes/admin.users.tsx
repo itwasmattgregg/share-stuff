@@ -1,23 +1,30 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
-import { json, redirect } from "@remix-run/node";
-import { Form, Link, useLoaderData } from "@remix-run/react";
+import { json } from "@remix-run/node";
+import { Form, Link, useActionData, useLoaderData } from "@remix-run/react";
 
+import type { UserRole } from "~/models/admin.server";
 import {
-  requireAdmin,
-  requireSuperAdmin,
+  changeUserRole,
   isSuperAdmin,
-  promoteToAdmin,
-  promoteToSuperAdmin,
-  demoteToUser,
+  requireAdmin,
+  RoleChangeError,
 } from "~/models/admin.server";
-import { requireUserId } from "~/session.server";
+import { redirectWithFlash, requireUserId } from "~/session.server";
 import { prisma } from "~/db.server";
+import { formatAdminDate } from "~/utils/admin-date";
+import { successFlash } from "~/utils/flash";
+
+const ROLE_ACTIONS: Record<string, UserRole> = {
+  promote: "ADMIN",
+  "promote-super": "SUPER_ADMIN",
+  demote: "USER",
+};
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
   await requireAdmin({ userId });
 
-  const [users, canManageSuperAdmins] = await Promise.all([
+  const [users, canManageRoles] = await Promise.all([
     prisma.user.findMany({
       select: {
         id: true,
@@ -39,7 +46,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     isSuperAdmin({ userId }),
   ]);
 
-  return json({ users, canManageSuperAdmins });
+  return json({ users, canManageRoles, currentUserId: userId });
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -54,20 +61,59 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return json({ error: "Invalid user ID" }, { status: 400 });
   }
 
-  if (action === "promote") {
-    await promoteToAdmin({ userId: targetUserId });
-  } else if (action === "promote-super") {
-    await requireSuperAdmin({ userId });
-    await promoteToSuperAdmin({ userId: targetUserId });
-  } else if (action === "demote") {
-    await demoteToUser({ userId: targetUserId });
+  const role = typeof action === "string" ? ROLE_ACTIONS[action] : undefined;
+  if (!role) {
+    return json({ error: "Invalid action" }, { status: 400 });
   }
 
-  return redirect("/admin/users");
+  try {
+    const user = await changeUserRole({ actorId: userId, targetUserId, role });
+    return redirectWithFlash(
+      request,
+      "/admin/users",
+      successFlash(`${user.name || user.email} now has the role ${user.role}.`)
+    );
+  } catch (error) {
+    if (error instanceof RoleChangeError) {
+      return json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
 };
 
+function RoleButton({
+  userId,
+  action,
+  label,
+  confirmMessage,
+  className,
+}: {
+  userId: string;
+  action: string;
+  label: string;
+  confirmMessage: string;
+  className: string;
+}) {
+  return (
+    <Form
+      method="post"
+      onSubmit={(event) => {
+        if (!confirm(confirmMessage)) event.preventDefault();
+      }}
+    >
+      <input type="hidden" name="userId" value={userId} />
+      <input type="hidden" name="action" value={action} />
+      <button type="submit" className={className}>
+        {label}
+      </button>
+    </Form>
+  );
+}
+
 export default function AdminUsersPage() {
-  const { users, canManageSuperAdmins } = useLoaderData<typeof loader>();
+  const { users, canManageRoles, currentUserId } =
+    useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
@@ -82,11 +128,22 @@ export default function AdminUsersPage() {
           User Management
         </h1>
         <p className="text-gray-600">
-          View and manage platform users and their roles.
+          {canManageRoles
+            ? "View platform users and manage their roles."
+            : "View platform users. Only super admins can change roles."}
         </p>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+      {actionData?.error ? (
+        <div
+          role="alert"
+          className="mb-6 rounded-md bg-danger-50 p-3 text-sm text-danger-700"
+        >
+          {actionData.error}
+        </div>
+      ) : null}
+
+      <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
@@ -109,7 +166,7 @@ export default function AdminUsersPage() {
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
             {users.map((user) => (
-              <tr key={user.id}>
+              <tr key={user.id} id={`user-${user.id}`}>
                 <td className="px-6 py-4 whitespace-nowrap">
                   <div className="text-sm font-medium text-gray-900">
                     {user.name || "No name set"}
@@ -131,57 +188,55 @@ export default function AdminUsersPage() {
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                   <div className="space-y-1">
-                    <div>Communities: {user._count.ownedCommunities}</div>
+                    <div>Communities owned: {user._count.ownedCommunities}</div>
                     <div>Items: {user._count.items}</div>
                     <div>Memberships: {user._count.communityMemberships}</div>
                   </div>
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                  {new Date(user.createdAt).toLocaleDateString()}
+                  {formatAdminDate(user.createdAt)}
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                  {user.role === "USER" ? (
-                    <Form method="post" className="inline">
-                      <input type="hidden" name="userId" value={user.id} />
-                      <input type="hidden" name="action" value="promote" />
-                      <button
-                        type="submit"
-                        className="text-primary-600 hover:text-primary-900"
-                      >
-                        Promote to Admin
-                      </button>
-                    </Form>
-                  ) : user.role === "ADMIN" ? (
-                    <div className="space-x-3">
-                      {canManageSuperAdmins ? (
-                        <Form method="post" className="inline">
-                          <input type="hidden" name="userId" value={user.id} />
-                          <input
-                            type="hidden"
-                            name="action"
-                            value="promote-super"
-                          />
-                          <button
-                            type="submit"
-                            className="text-secondary-600 hover:text-secondary-900"
-                          >
-                            Promote to Super Admin
-                          </button>
-                        </Form>
-                      ) : null}
-                      <Form method="post" className="inline">
-                        <input type="hidden" name="userId" value={user.id} />
-                        <input type="hidden" name="action" value="demote" />
-                        <button
-                          type="submit"
-                          className="text-danger-600 hover:text-danger-900"
-                        >
-                          Demote to User
-                        </button>
-                      </Form>
-                    </div>
-                  ) : (
+                  {user.id === currentUserId ? (
+                    <span className="text-gray-400">This is you</span>
+                  ) : !canManageRoles ? (
                     <span className="text-gray-400">No actions available</span>
+                  ) : (
+                    <div className="space-y-1">
+                      {user.role === "USER" ? (
+                        <RoleButton
+                          userId={user.id}
+                          action="promote"
+                          label="Promote to Admin"
+                          confirmMessage={`Make ${
+                            user.name || user.email
+                          } an admin?`}
+                          className="text-primary-600 hover:text-primary-900"
+                        />
+                      ) : null}
+                      {user.role === "ADMIN" ? (
+                        <RoleButton
+                          userId={user.id}
+                          action="promote-super"
+                          label="Promote to Super Admin"
+                          confirmMessage={`Make ${
+                            user.name || user.email
+                          } a super admin? They will be able to change anyone else's role, including yours.`}
+                          className="text-secondary-600 hover:text-secondary-900"
+                        />
+                      ) : null}
+                      {user.role !== "USER" ? (
+                        <RoleButton
+                          userId={user.id}
+                          action="demote"
+                          label="Demote to User"
+                          confirmMessage={`Remove admin access from ${
+                            user.name || user.email
+                          }?`}
+                          className="text-danger-600 hover:text-danger-900"
+                        />
+                      ) : null}
+                    </div>
                   )}
                 </td>
               </tr>

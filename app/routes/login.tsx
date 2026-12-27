@@ -8,6 +8,12 @@ import { verifyLogin } from "~/models/user.server";
 import { createUserSession, getUserId } from "~/session.server";
 import { safeRedirect, validateEmail } from "~/utils";
 import { submitButtonClassName, useIsSubmitting } from "~/utils/form-submission";
+import {
+  clearRateLimit,
+  consumeRateLimit,
+  rateLimitMessage,
+  rateLimitResponseInit,
+} from "~/utils/rate-limit.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await getUserId(request);
@@ -48,6 +54,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
+  const rateLimit = consumeRateLimit("login", { request, email });
+  if (!rateLimit.allowed) {
+    return json(
+      {
+        errors: {
+          email: rateLimitMessage(rateLimit.retryAfterSeconds),
+          password: null,
+        },
+      },
+      rateLimitResponseInit(rateLimit.retryAfterSeconds)
+    );
+  }
+
   const loginResult = await verifyLogin(email, password);
 
   if (loginResult.status === "invalid") {
@@ -70,6 +89,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       { status: 400 }
     );
   }
+
+  clearRateLimit("login", { request, email });
 
   return createUserSession({
     redirectTo,

@@ -8,6 +8,12 @@ import { requestPasswordReset } from "~/models/password.server";
 import { getUserId } from "~/session.server";
 import { safeRedirect, validateEmail } from "~/utils";
 import { submitButtonClassName, useIsSubmitting } from "~/utils/form-submission";
+import { getAppOrigin } from "~/utils/origin.server";
+import {
+  consumeRateLimit,
+  rateLimitMessage,
+  rateLimitResponseInit,
+} from "~/utils/rate-limit.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await getUserId(request);
@@ -35,8 +41,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const origin = new URL(request.url).origin;
-  await requestPasswordReset({ email, origin });
+  const rateLimit = consumeRateLimit("email", { request, email });
+  if (!rateLimit.allowed) {
+    return json(
+      {
+        errors: { email: rateLimitMessage(rateLimit.retryAfterSeconds) },
+        submitted: false,
+      },
+      rateLimitResponseInit(rateLimit.retryAfterSeconds)
+    );
+  }
+
+  await requestPasswordReset({ email, origin: getAppOrigin(request) });
 
   return json({ submitted: true, errors: null });
 };

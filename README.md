@@ -13,9 +13,10 @@ ShareStuff lets people create and join private communities where they share thei
 ### Communities
 
 - Create a community with a name, description, and rules
-- Request to join existing communities
-- Community owners approve or reject membership requests
-- Only approved members can view community content
+- Share an invite link (valid for 5 days) that lets people in directly, or list the community so others can find it and request to join
+- Owners approve or reject join requests, and are notified when one arrives
+- Owners can edit the details, remove members, transfer ownership, and archive the community; members can leave
+- Only approved members can see a community's items and member list
 
 ### Items
 
@@ -23,32 +24,56 @@ ShareStuff lets people create and join private communities where they share thei
 - ISBN lookup for books (Open Library) and movie title search for DVD/Blu-ray (TMDB)
 - Add & another keeps you on the form for fast consecutive adds
 - Optional photo per item (client-side compression, stored in Cloudflare R2)
-- Items are visible to members of any community you belong to
+- Items belong to you, not to a community: they are visible in every community you belong to
+- Tag items, and search or filter by tag
 - Mark items as available or unavailable
 - Manually check an item out to a free-text name (for people who aren't users)
 - Edit or delete your items at any time
 
 ### Lending
 
-- Request to borrow an item with an optional note
-- Queue system — multiple people can request the same item
-- Full status lifecycle: `PENDING → APPROVED → BORROWED → RETURNED`
-- Owners approve/reject requests and mark items as returned
+- Request to borrow an item with an optional note and suggested return date
+- Several people can request the same item. Owners see requests oldest first and choose whom to approve; the next person waiting is notified when the item frees up
+- Status lifecycle: `PENDING → APPROVED → BORROWED → RETURNED`. A request can also end as `REJECTED` (declined by the owner) or `CANCELLED` (cancelled by the borrower, or approval withdrawn by the owner)
+- Only the owner can see who has an item; other members see that it is out
 - Manual checkout for out-of-band lending to non-users
-- Lending dashboard tracks both your borrows and your incoming requests
+- Lending dashboard tracks your borrows and incoming requests, and flags overdue loans
 
 ### Notifications
 
-- In-app notifications for request updates and approvals
+- In-app only: there are no email or push notifications (email is used for signup verification and password resets)
+- Sent for join requests, membership decisions, and borrow request updates
 - Mark individual notifications as read or delete them
 - Unread count badge in the navigation
 
 ### Admin
 
-- User management (view, role changes)
-- Community oversight
-- Report review
+- Review reports about members and communities
+- View every community, and archive or restore it
+- View users; super admins can change roles
 - Platform statistics
+
+See [ADMIN_SETUP.md](./ADMIN_SETUP.md) to create the first admin.
+
+### Installable app (PWA)
+
+- Can be installed to a phone or desktop home screen
+- Shows a fallback page when offline. Only static assets are cached, so communities, items, and requests need a connection
+
+## How the data fits together
+
+The full schema is in [`prisma/schema.prisma`](./prisma/schema.prisma); the main models are:
+
+- **User** — owns items and communities; has a role (`USER`, `ADMIN`, `SUPER_ADMIN`)
+- **Community** — has an owner; can be listed/unlisted and archived
+- **CommunityMembership** — links a user to a community as `PENDING`, `APPROVED`, or `REJECTED`
+- **CommunityInvite** — an expiring invite link
+- **Item** — belongs to a user and has no community of its own; carries tags, a photo, availability, and manual checkout details
+- **LendingRequest** — one person's request for one item, with its status, notes, suggested return date, and borrow/return times
+- **Report** — about a member, a community, or something else
+- **Notification** — an in-app message to one user
+
+Every page is listed in [`app/routes/README.md`](./app/routes/README.md).
 
 ## Tech Stack
 
@@ -64,9 +89,11 @@ ShareStuff lets people create and join private communities where they share thei
 
 ## Development
 
-Initial setup:
+Requires Node.js 20 or newer. Initial setup:
 
 ```sh
+npm install
+cp .env.example .env
 npm run setup
 ```
 
@@ -85,12 +112,12 @@ The database seed script creates a user you can use to get started:
 
 ### Key files
 
-- User auth — `[app/models/user.server.ts](./app/models/user.server.ts)`
-- Session management — `[app/session.server.ts](./app/session.server.ts)`
-- Communities — `[app/models/community.server.ts](./app/models/community.server.ts)`
-- Items — `[app/models/item.server.ts](./app/models/item.server.ts)`
-- Notifications — `[app/models/notification.server.ts](./app/models/notification.server.ts)`
-- Database schema — `[prisma/schema.prisma](./prisma/schema.prisma)`
+- User auth — [`app/models/user.server.ts`](./app/models/user.server.ts)
+- Session management — [`app/session.server.ts`](./app/session.server.ts)
+- Communities — [`app/models/community.server.ts`](./app/models/community.server.ts)
+- Items — [`app/models/item.server.ts`](./app/models/item.server.ts)
+- Notifications — [`app/models/notification.server.ts`](./app/models/notification.server.ts)
+- Database schema — [`prisma/schema.prisma`](./prisma/schema.prisma)
 
 ## Deployment
 
@@ -123,7 +150,7 @@ npm run test:integration  # integration flows only
 
 ### Integration tests (page-level flows)
 
-Integration tests live in [`test/integration/`](./test/integration/). They call real Remix loaders and actions against an isolated SQLite database (`prisma/test.db`), then render pages with the returned data to verify UI output (including formatted dates).
+Integration tests live in [`test/integration/`](./test/integration/). They call real Remix loaders and actions against isolated SQLite databases (one `prisma/test*.db` per test file, because files run in parallel), then render pages with the returned data to verify UI output (including formatted dates).
 
 Helpers in [`test/integration/test-db.ts`](./test/integration/test-db.ts) reset the DB between tests, create users/communities, and build authenticated requests.
 
@@ -138,6 +165,8 @@ Current flows covered:
 - Reject a lending request (with notification and borrower dashboard)
 - Queue a second borrower while an item is out, then approve after return
 - Submit a report (and validation when fields are missing)
+- Admin role changes, community archiving, and report targets
+- Signup with a taken email, password reset, login and email rate limits
 
 ### Unit tests
 
@@ -152,7 +181,7 @@ npm run test:e2e:dev   # interactive
 npm run test:e2e:run   # headless (builds app, runs against mocks on port 8811)
 ```
 
-`cy.login()` logs in as the seeded test user. `cy.cleanupUser()` removes users created during a test.
+`cy.login()` creates a user and logs in as them. `cy.cleanupUser()` removes users created during a test.
 
 ### Other checks
 

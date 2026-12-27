@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 
 import { sendPasswordResetEmail } from "~/models/email.server";
+import { getUserByEmail } from "~/models/user.server";
 import { prisma } from "~/db.server";
 
 const RESET_TOKEN_EXPIRY_MS = 60 * 60 * 1000;
@@ -35,10 +36,7 @@ export async function requestPasswordReset({
   email: string;
   origin: string;
 }) {
-  const user = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true, email: true },
-  });
+  const user = await getUserByEmail(email);
 
   if (!user) {
     return { sent: true };
@@ -107,6 +105,15 @@ export async function resetPasswordWithToken({
       },
     }),
     prisma.passwordResetToken.deleteMany({
+      where: { userId: resetToken.userId },
+    }),
+    // Following the emailed link proves control of the inbox, which is all
+    // email verification checks.
+    prisma.user.updateMany({
+      where: { id: resetToken.userId, emailVerifiedAt: null },
+      data: { emailVerifiedAt: new Date() },
+    }),
+    prisma.emailVerificationToken.deleteMany({
       where: { userId: resetToken.userId },
     }),
   ]);
