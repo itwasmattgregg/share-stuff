@@ -16,7 +16,7 @@ async function verifyUserEmail(email: string) {
   }
 
   await prisma.user.update({
-    where: { email },
+    where: { email: email.toLowerCase() },
     data: { emailVerifiedAt: new Date() },
   });
 }

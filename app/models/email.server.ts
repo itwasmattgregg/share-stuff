@@ -97,11 +97,32 @@ export async function sendEmailVerificationEmail({
   verifyUrl: string;
 }) {
   const subject = "Verify your ShareStuff email address";
-  const text = `Verify your ShareStuff email address using this link (expires in 24 hours):\n\n${verifyUrl}\n\nIf you did not create an account, you can ignore this email.`;
+  const text = `Verify your ShareStuff email address using this link (expires in 24 hours):\n\n${verifyUrl}\n\nIf you did not just sign up, do not open the link; you can ignore this email.`;
   const html = `
     <p>Verify your ShareStuff email address using the link below. This link expires in 24 hours.</p>
     <p><a href="${verifyUrl}">${verifyUrl}</a></p>
-    <p>If you did not create an account, you can ignore this email.</p>
+    <p>If you did not just sign up, do not open the link; you can ignore this email.</p>
+  `;
+
+  await sendEmail({ to, subject, text, html });
+}
+
+/** Sent instead of a verification link when a signup uses a registered email. */
+export async function sendAccountExistsEmail({
+  to,
+  loginUrl,
+  resetUrl,
+}: {
+  to: string;
+  loginUrl: string;
+  resetUrl: string;
+}) {
+  const subject = "You already have a ShareStuff account";
+  const text = `Someone tried to sign up for ShareStuff with this email address, but you already have an account.\n\nSign in: ${loginUrl}\nReset your password: ${resetUrl}\n\nIf this wasn't you, you can ignore this email. Nothing about your account has changed.`;
+  const html = `
+    <p>Someone tried to sign up for ShareStuff with this email address, but you already have an account.</p>
+    <p><a href="${loginUrl}">Sign in</a> or <a href="${resetUrl}">reset your password</a>.</p>
+    <p>If this wasn't you, you can ignore this email. Nothing about your account has changed.</p>
   `;
 
   await sendEmail({ to, subject, text, html });

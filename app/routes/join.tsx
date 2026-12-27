@@ -14,15 +14,61 @@ import {
 import { useEffect, useRef } from "react";
 
 import ShareStuffLogo from "~/components/ShareStuffLogo";
-import { joinCommunityFromInviteRedirect } from "~/models/community-invite.server";
+import {
+  getCommunityInviteByToken,
+  isCommunityInviteValid,
+  joinCommunityFromInviteRedirect,
+  parseInviteTokenFromRedirect,
+} from "~/models/community-invite.server";
+import { sendAccountExistsEmail } from "~/models/email.server";
 import { sendEmailVerification } from "~/models/email-verification.server";
-import { createUser, getUserByEmail } from "~/models/user.server";
+import { registerUser } from "~/models/user.server";
 import { getUserId } from "~/session.server";
 import { safeRedirect, validateEmail } from "~/utils";
+import { normalizeEmail } from "~/utils/email";
 import { submitButtonClassName, useIsSubmitting } from "~/utils/form-submission";
-import { getClientIp, verifyTurnstileToken } from "~/utils/turnstile.server";
+import { getAppOrigin } from "~/utils/origin.server";
+import {
+  consumeRateLimit,
+  getClientIp,
+  rateLimitMessage,
+  rateLimitResponseInit,
+} from "~/utils/rate-limit.server";
+import { verifyTurnstileToken } from "~/utils/turnstile.server";
 
 const SIGNUP_TURNSTILE_ACTION = "signup";
+
+const SIGNUP_UNAVAILABLE_MESSAGE =
+  "Signup is temporarily unavailable. Please try again later.";
+
+let warnedAboutTurnstileConfig = false;
+
+/** Signup verification fails closed, so without these nobody can sign up. */
+function isTurnstileConfigured() {
+  const missing = [
+    "TURNSTILE_SITEKEY",
+    "TURNSTILE_SECRET",
+    "TURNSTILE_HOSTNAMES",
+  ].filter((name) => !process.env[name]?.trim());
+
+  if (missing.length > 0 && !warnedAboutTurnstileConfig) {
+    warnedAboutTurnstileConfig = true;
+    console.warn(
+      `[join] Signup is disabled: ${missing.join(", ")} not set. See DEPLOYMENT.md.`
+    );
+  }
+
+  return missing.length === 0;
+}
+
+/** Whether `joinCommunityFromInviteRedirect` would join a new user. */
+async function hasUsableInvite(redirectTo: string) {
+  const token = parseInviteTokenFromRedirect(redirectTo);
+  const invite = token ? await getCommunityInviteByToken({ token }) : null;
+  return Boolean(
+    invite && isCommunityInviteValid(invite) && !invite.community.isArchived
+  );
+}
 
 declare global {
   interface Window {
@@ -53,7 +99,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   );
   if (userId) return redirect(redirectTo);
   return json({
-    turnstileSitekey: process.env.TURNSTILE_SITEKEY ?? "",
+    // Empty means signup is unavailable.
+    turnstileSitekey: isTurnstileConfigured()
+      ? process.env.TURNSTILE_SITEKEY ?? ""
+      : "",
   });
 };
 
@@ -64,6 +113,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const name = formData.get("name");
   const redirectTo = safeRedirect(formData.get("redirectTo"), "/communities");
   const turnstileToken = formData.get("cf-turnstile-response");
+
+  if (!isTurnstileConfigured()) {
+    return json(
+      {
+        errors: {
+          email: null,
+          password: null,
+          turnstile: SIGNUP_UNAVAILABLE_MESSAGE,
+        },
+      },
+      { status: 503 }
+    );
+  }
 
   const turnstileOk = await verifyTurnstileToken({
     token: turnstileToken,
@@ -116,38 +178,51 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const existingUser = await getUserByEmail(email);
-  if (existingUser) {
+  const rateLimit = consumeRateLimit("email", { request, email });
+  if (!rateLimit.allowed) {
     return json(
       {
         errors: {
-          email: "A user already exists with this email",
+          email: rateLimitMessage(rateLimit.retryAfterSeconds),
           password: null,
           turnstile: null,
         },
       },
-      { status: 400 }
+      rateLimitResponseInit(rateLimit.retryAfterSeconds)
     );
   }
 
-  const user = await createUser(
+  const origin = getAppOrigin(request);
+  const { status, user } = await registerUser({
     email,
     password,
-    typeof name === "string" ? name : undefined
-  );
-
-  const communityId = await joinCommunityFromInviteRedirect({
-    userId: user.id,
-    redirectTo,
+    name: typeof name === "string" ? name : undefined,
   });
 
-  const origin = new URL(request.url).origin;
-  await sendEmailVerification({ userId: user.id, origin });
+  // A verified account gets the same response as a new signup, so this form
+  // can't be used to find out who has an account. It is not added to the
+  // invite's community: whoever submitted this hasn't proved they own it.
+  let communityJoined: boolean;
+  if (status === "already-verified") {
+    communityJoined = await hasUsableInvite(redirectTo);
+    await sendAccountExistsEmail({
+      to: user.email,
+      loginUrl: `${origin}/login`,
+      resetUrl: `${origin}/forgot-password`,
+    });
+  } else {
+    const communityId = await joinCommunityFromInviteRedirect({
+      userId: user.id,
+      redirectTo,
+    });
+    communityJoined = Boolean(communityId);
+    await sendEmailVerification({ userId: user.id, origin });
+  }
 
   return json({
     submitted: true,
-    email,
-    communityJoined: Boolean(communityId),
+    email: normalizeEmail(email),
+    communityJoined,
     errors: null,
   });
 };
@@ -269,6 +344,21 @@ export default function Join() {
               </Link>
             </p>
           </div>
+        ) : !turnstileSitekey ? (
+          <div className="space-y-4 text-center">
+            <div
+              role="alert"
+              className="rounded-lg border border-warning-200 bg-warning-50 p-4 text-sm text-warning-800"
+            >
+              {SIGNUP_UNAVAILABLE_MESSAGE}
+            </div>
+            <Link
+              className="text-sm text-primary-600 underline"
+              to={{ pathname: "/login", search: searchParams.toString() }}
+            >
+              Back to login
+            </Link>
+          </div>
         ) : (
           <Form method="post" className="space-y-6">
             <div>
@@ -345,16 +435,14 @@ export default function Join() {
               </div>
             </div>
 
-            {turnstileSitekey ? (
-              <div>
-                <div ref={turnstileRef} />
-                {actionData?.errors?.turnstile ? (
-                  <div className="pt-1 text-danger-700" id="turnstile-error">
-                    {actionData.errors.turnstile}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            <div>
+              <div ref={turnstileRef} />
+              {actionData?.errors?.turnstile ? (
+                <div className="pt-1 text-danger-700" id="turnstile-error">
+                  {actionData.errors.turnstile}
+                </div>
+              ) : null}
+            </div>
 
             <input type="hidden" name="redirectTo" value={redirectTo} />
             <button

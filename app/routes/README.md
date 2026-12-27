@@ -1,61 +1,74 @@
-# Routes Organization
+# Routes
 
-This directory contains all application routes organized by feature area using consistent naming prefixes.
+Remix v2 flat routes: dots in a filename become `/` in the URL, and a file nests inside the layout route that shares its prefix.
 
-## Structure
+## Public and account routes
 
-### Root Routes
-- `_index.tsx` - Home page
-- `healthcheck.tsx` - Health check endpoint
-
-### Authentication Routes (auth prefix)
-- `login.tsx` - Login page (`/login`)
-- `logout.tsx` - Logout action (`/logout`)
-- `join.tsx` - Sign up page (`/join`)
-
-### Admin Routes (admin prefix)
-- `admin.tsx` - Admin dashboard (`/admin`)
-- `admin.communities.tsx` - Community management (`/admin/communities`)
-- `admin.reports.tsx` - Report management (`/admin/reports`)
-- `admin.settings.tsx` - Settings (`/admin/settings`)
-- `admin.stats.tsx` - Statistics (`/admin/stats`)
-- `admin.users.tsx` - User management (`/admin/users`)
-
-### Community Routes (communities prefix)
-- `communities.tsx` - Communities list page (`/communities`)
-- `communities._index.tsx` - Communities index - redirects to first (`/communities`)
-- `communities.browse.tsx` - Browse communities - redirects (`/communities/browse`)
-- `communities.new.tsx` - Create community (`/communities/new`)
-- `communities.$communityId.tsx` - Community detail page (`/communities/:id`)
-- `communities.$communityId._index.tsx` - Community items index (`/communities/:id`)
-- `communities.$communityId.items.tsx` - Community items list (`/communities/:id/items`)
-- `communities.$communityId.items.new.tsx` - Add item to community (`/communities/:id/items/new`)
-- `communities.$communityId.items.$itemId.tsx` - Community item detail (`/communities/:id/items/:itemId`)
-- `communities.$communityId.items.$itemId.request.tsx` - Request item (`/communities/:id/items/:itemId/request`)
-- `communities.$communityId.items.$itemId.requests.tsx` - View requests (`/communities/:id/items/:itemId/requests`)
-- `communities.$communityId.manage.tsx` - Manage community (`/communities/:id/manage`)
-
-### Item Routes (items prefix)
-- `items.tsx` - User's items (`/items`) - grid on its own, list + detail side by side on large screens
-- `items.new.tsx` - Create new item (`/items/new`)
-- `items.$itemId.tsx` - Item detail page (`/items/:id`)
-- `items.$itemId.edit.tsx` - Edit item (`/items/:id/edit`)
-
-### Feature Routes (standalone)
-- `lending.tsx` - Lending dashboard (`/lending`)
-- `notifications.tsx` - Notifications page (`/notifications`)
-- `profile.tsx` - User profile (`/profile`)
+- `_index.tsx` - Home page (`/`)
+- `login.tsx` - Log in (`/login`)
+- `logout.tsx` - Log out action (`/logout`)
+- `join.tsx` - Sign up (`/join`)
+- `verify-email.tsx` - Layout; redirects people who are already logged in
+- `verify-email._index.tsx` - Request a new verification link (`/verify-email`)
+- `verify-email.$token.tsx` - Verify an email and log in (`/verify-email/:token`)
+- `forgot-password.tsx` - Request a password reset link (`/forgot-password`)
+- `reset-password.$token.tsx` - Choose a new password (`/reset-password/:token`)
+- `invite.$token.tsx` - Accept a community invite (`/invite/:token`)
 - `guidelines.tsx` - Community guidelines (`/guidelines`)
-- `report.tsx` - Report an issue (`/report`)
-- `report.success.tsx` - Report success page (`/report/success`)
+- `healthcheck.tsx` - Health check endpoint (`/healthcheck`)
 
-## Naming Convention
+## Communities
 
-Routes are organized by prefix:
-- **admin.*** - Admin functionality
-- **communities.*** - Community-related routes
-- **items.*** - Item management
-- **messages.*** - Messaging system
-- Standalone routes for other features
+- `communities.tsx` - Layout with the list of your communities
+- `communities._index.tsx` - Opens your first community, or a welcome page (`/communities`)
+- `communities.browse.tsx` - Discover listed communities and request to join (`/communities/browse`)
+- `communities.new.tsx` - Create a community (`/communities/new`)
+- `communities.$communityId.tsx` - Community layout; creates invite links
+- `communities.$communityId._index.tsx` - Community home with its items (`/communities/:id`)
+- `communities.$communityId.manage.tsx` - Owner tools (`/communities/:id/manage`)
+- `communities.$communityId.items.tsx` - Layout for the item routes below
+- `communities.$communityId.items._index.tsx` - Search and filter items (`/communities/:id/items`)
+- `communities.$communityId.items.new.tsx` - Add an item (`/communities/:id/items/new`)
+- `communities.$communityId.items.$itemId.tsx` - Layout for one item
+- `communities.$communityId.items.$itemId._index.tsx` - Item as other members see it (`/communities/:id/items/:itemId`)
+- `communities.$communityId.items.$itemId.request.tsx` - Request to borrow (`/communities/:id/items/:itemId/request`)
+- `communities.$communityId.items.$itemId.requests.tsx` - Requests for an item, for its owner (`/communities/:id/items/:itemId/requests`)
 
-This flat structure keeps routes easy to find while maintaining clear organization through naming conventions.
+## Your items
+
+- `items.tsx` - Layout and list of your items (`/items`)
+- `items.new.tsx` - Quick add (`/items/new`)
+- `items.$itemId.tsx` - Layout for one item
+- `items.$itemId._index.tsx` - Item as its owner sees it (`/items/:id`)
+- `items.$itemId.edit.tsx` - Edit an item (`/items/:id/edit`)
+- `items.$itemId.photo.tsx` - Serves the uploaded photo (`/items/:id/photo`)
+
+## Finding things
+
+- `search.tsx` - Search items across your communities (`/search`)
+- `tags.tsx` - Layout
+- `tags._index.tsx` - Popular tags (`/tags`)
+- `tags.$tagSlug.tsx` - Items with a tag (`/tags/:slug`)
+- `tags.suggest.tsx` - JSON tag suggestions for the tag input (`/tags/suggest`)
+- `lookup.book.ts` - JSON book lookup by ISBN or title (`/lookup/book`)
+- `lookup.movie.ts` - JSON movie lookup by title (`/lookup/movie`)
+
+## Everything else
+
+- `lending.tsx` - Lending dashboard (`/lending`)
+- `notifications.tsx` - Notifications (`/notifications`)
+- `profile.tsx` - Your profile (`/profile`)
+- `report.tsx` - Report a member, a community or something else (`/report`). `?userId=` or `?communityId=` preselects the target.
+- `report.success.tsx` - Confirmation (`/report/success`), rendered inside `report.tsx`
+
+## Admin
+
+All of these require the `ADMIN` or `SUPER_ADMIN` role.
+
+- `admin.tsx` - Layout and access check
+- `admin._index.tsx` - Dashboard (`/admin`)
+- `admin.reports.tsx` - Reports (`/admin/reports`)
+- `admin.users.tsx` - Users and roles (`/admin/users`)
+- `admin.communities.tsx` - Communities (`/admin/communities`)
+- `admin.communities_.$communityId.tsx` - One community; archive or restore it (`/admin/communities/:id`). The trailing `_` keeps it from nesting inside the list page.
+- `admin.stats.tsx` - Analytics (`/admin/stats`)
