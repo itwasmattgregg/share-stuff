@@ -1,17 +1,43 @@
 import { json, redirect } from "@remix-run/node";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
-import { Form, Link, useActionData, useLoaderData, useSearchParams } from "@remix-run/react";
+import {
+  Form,
+  Link,
+  useActionData,
+  useLoaderData,
+  useNavigation,
+  useSearchParams,
+} from "@remix-run/react";
 import { useState } from "react";
 
 import Layout from "~/components/Layout";
-import { getUserCommunities } from "~/models/community.server";
-import { getUserItems } from "~/models/item.server";
-import { requireUserId, logout } from "~/session.server";
-import { getUserById, deleteUserByEmail } from "~/models/user.server";
+import {
+  cancelJoinRequest,
+  getOwnedCommunitiesWithOtherMembers,
+  getUserCommunities,
+} from "~/models/community.server";
+import {
+  getOpenLoanCounts,
+  leaveCommunity,
+} from "~/models/community-membership.server";
+import { getUserItems, syncItemAvailability } from "~/models/item.server";
+import { logout, redirectWithFlash, requireUserId } from "~/session.server";
+import {
+  deleteUserByEmail,
+  getUserById,
+  verifyLogin,
+} from "~/models/user.server";
 import { changeUserPassword } from "~/models/password.server";
 import { prisma } from "~/db.server";
-import { submitButtonClassName, useIsSubmittingFields } from "~/utils/form-submission";
+import { errorFlash, successFlash } from "~/utils/flash";
 import {
+  isNavigationSubmittingFields,
+  submitButtonClassName,
+  useIsSubmittingFields,
+} from "~/utils/form-submission";
+import { removeItemPhoto } from "~/utils/item-photo.server";
+import {
+  ACTIVE_BORROWER_REQUEST_STATUSES,
   getItemLendingDisplay,
   itemLendingBadgeClassName,
 } from "~/utils/lending-request";
@@ -52,6 +78,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     throw new Response("User not found", { status: 404 });
   }
 
+  const communitiesWithLoans = await Promise.all(
+    communities.map(async (community) => ({
+      ...community,
+      openLoanCount:
+        (await getOpenLoanCounts({ communityId: community.id }))[userId] ?? 0,
+    }))
+  );
+
   return json({
     user: {
       id: user.id,
@@ -59,11 +93,47 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       name: user.name,
       createdAt: user.createdAt,
     },
-    communities,
+    communities: communitiesWithLoans,
     items,
     pendingMemberships,
   });
 };
+
+/**
+ * Deletes the user along with everything that cascades from them, then tidies up
+ * what the database can't: stored photos, and the availability of other people's
+ * items this user had requested or borrowed.
+ */
+async function deleteAccount(user: { id: string; email: string }) {
+  const [itemsWithPhotos, activeRequests] = await Promise.all([
+    prisma.item.findMany({
+      where: { ownerId: user.id, photoKey: { not: null } },
+      select: { photoKey: true },
+    }),
+    prisma.lendingRequest.findMany({
+      where: {
+        requesterId: user.id,
+        status: { in: ACTIVE_BORROWER_REQUEST_STATUSES },
+      },
+      select: { itemId: true },
+    }),
+  ]);
+
+  await deleteUserByEmail(user.email);
+
+  // The account is already gone, so a failure here must not surface as one.
+  const results = await Promise.allSettled([
+    ...itemsWithPhotos.map((item) => removeItemPhoto(item.photoKey)),
+    ...[...new Set(activeRequests.map((request) => request.itemId))].map(
+      (itemId) => syncItemAvailability(itemId)
+    ),
+  ]);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("Account deletion clean-up failed", result.reason);
+    }
+  }
+}
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const userId = await requireUserId(request);
@@ -114,28 +184,98 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         error instanceof Error ? error.message : "Unable to change password";
       return json({ passwordError: message }, { status: 400 });
     }
+  } else if (action === "leave-community") {
+    const communityId = formData.get("communityId");
+
+    if (typeof communityId !== "string") {
+      throw new Response("Invalid request", { status: 400 });
+    }
+
+    try {
+      const community = await leaveCommunity({ userId, communityId });
+      return redirectWithFlash(
+        request,
+        "/profile",
+        successFlash(`You left ${community.name}.`)
+      );
+    } catch (error) {
+      return redirectWithFlash(
+        request,
+        "/profile",
+        errorFlash(
+          error instanceof Error
+            ? error.message
+            : "Unable to leave this community."
+        )
+      );
+    }
+  } else if (action === "cancel-join-request") {
+    const communityId = formData.get("communityId");
+
+    if (typeof communityId !== "string") {
+      throw new Response("Invalid request", { status: 400 });
+    }
+
+    const cancelled = await cancelJoinRequest({ userId, communityId });
+    return redirectWithFlash(
+      request,
+      "/profile",
+      cancelled
+        ? successFlash("Your request to join was cancelled.")
+        : errorFlash("That request is no longer pending.")
+    );
   } else if (action === "delete-account") {
     const confirmEmail = formData.get("confirmEmail");
+    const password = formData.get("password");
     const user = await getUserById(userId);
-    if (user && confirmEmail === user.email) {
-      // Delete user (cascades will handle related data)
-      await deleteUserByEmail(user.email);
-      // Logout and redirect
-      return logout(request);
-    } else {
+
+    if (!user || confirmEmail !== user.email) {
       return json(
         { error: "Email confirmation does not match" },
         { status: 400 }
       );
     }
+
+    if (
+      typeof password !== "string" ||
+      (await verifyLogin(user.email, password)).status === "invalid"
+    ) {
+      return json({ error: "Current password is incorrect" }, { status: 400 });
+    }
+
+    const communities = await getOwnedCommunitiesWithOtherMembers({ userId });
+    if (communities.length > 0) {
+      const names = communities.map((community) => community.name).join(", ");
+      return json(
+        {
+          error: `You own communities that other people belong to: ${names}. Transfer ownership or archive them from their Manage pages before deleting your account.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    await deleteAccount(user);
+    return logout(request);
   }
 
   return redirect("/profile");
 };
 
+function leaveCommunityConfirmation(name: string, openLoans: number) {
+  const loanWarning =
+    openLoans > 0
+      ? ` You still have ${openLoans} ${
+          openLoans === 1 ? "item" : "items"
+        } on loan with its members. Loans stay on your lending page until they're returned.`
+      : "";
+
+  return `Leave "${name}"? Your pending and approved requests with members you share no other community with will be closed.${loanWarning}`;
+}
+
 export default function ProfilePage() {
   const data = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
+  const navigation = useNavigation();
   const [searchParams] = useSearchParams();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const isUpdatingProfile = useIsSubmittingFields({ action: "update-name" });
@@ -309,21 +449,83 @@ export default function ProfilePage() {
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {data.communities.map((community) => (
-                <Link
+                <div
                   key={community.id}
-                  to={`/communities/${community.id}`}
-                  className="block rounded-lg border border-gray-200 p-4 hover:bg-gray-50"
+                  className="flex flex-col rounded-lg border border-gray-200"
                 >
-                  <h3 className="font-semibold text-gray-900">{community.name}</h3>
-                  {community.description && (
-                    <p className="text-sm text-gray-600 mt-1">
-                      {community.description}
+                  <Link
+                    to={`/communities/${community.id}`}
+                    className="block flex-1 rounded-t-lg p-4 hover:bg-gray-50"
+                  >
+                    <h3 className="font-semibold text-gray-900">
+                      {community.name}
+                    </h3>
+                    {community.description && (
+                      <p className="text-sm text-gray-600 mt-1">
+                        {community.description}
+                      </p>
+                    )}
+                    <p className="text-xs text-gray-500 mt-2">
+                      {community._count.memberships}{" "}
+                      {community._count.memberships === 1
+                        ? "member"
+                        : "members"}
+                      {community.isArchived ? " · Archived" : ""}
                     </p>
-                  )}
-                  <p className="text-xs text-gray-500 mt-2">
-                    {community._count.memberships} members
-                  </p>
-                </Link>
+                  </Link>
+                  <div className="border-t border-gray-100 px-4 py-3 text-sm">
+                    {community.ownerId === data.user.id ? (
+                      <Link
+                        to={`/communities/${community.id}/manage`}
+                        className="font-medium text-primary-600 hover:text-primary-800"
+                      >
+                        Manage
+                      </Link>
+                    ) : (
+                      <Form method="post">
+                        <input
+                          type="hidden"
+                          name="action"
+                          value="leave-community"
+                        />
+                        <input
+                          type="hidden"
+                          name="communityId"
+                          value={community.id}
+                        />
+                        <button
+                          type="submit"
+                          disabled={isNavigationSubmittingFields(navigation, {
+                            action: "leave-community",
+                            communityId: community.id,
+                          })}
+                          className={submitButtonClassName(
+                            "font-medium text-danger-600 hover:text-danger-700"
+                          )}
+                          onClick={(event) => {
+                            if (
+                              !confirm(
+                                leaveCommunityConfirmation(
+                                  community.name,
+                                  community.openLoanCount
+                                )
+                              )
+                            ) {
+                              event.preventDefault();
+                            }
+                          }}
+                        >
+                          {isNavigationSubmittingFields(navigation, {
+                            action: "leave-community",
+                            communityId: community.id,
+                          })
+                            ? "Leaving…"
+                            : "Leave community"}
+                        </button>
+                      </Form>
+                    )}
+                  </div>
+                </div>
               ))}
             </div>
           )}
@@ -356,9 +558,40 @@ export default function ProfilePage() {
                       Requested on {new Date(membership.createdAt).toLocaleDateString()}
                     </p>
                   </div>
-                  <span className="inline-flex rounded-full bg-warning-100 px-3 py-1 text-xs font-medium text-warning-800">
-                    Pending Approval
-                  </span>
+                  <div className="ml-4 flex flex-shrink-0 flex-col items-end gap-2">
+                    <span className="inline-flex rounded-full bg-warning-100 px-3 py-1 text-xs font-medium text-warning-800">
+                      Pending Approval
+                    </span>
+                    <Form method="post">
+                      <input
+                        type="hidden"
+                        name="action"
+                        value="cancel-join-request"
+                      />
+                      <input
+                        type="hidden"
+                        name="communityId"
+                        value={membership.community.id}
+                      />
+                      <button
+                        type="submit"
+                        disabled={isNavigationSubmittingFields(navigation, {
+                          action: "cancel-join-request",
+                          communityId: membership.community.id,
+                        })}
+                        className={submitButtonClassName(
+                          "text-sm font-medium text-danger-600 hover:text-danger-700"
+                        )}
+                      >
+                        {isNavigationSubmittingFields(navigation, {
+                          action: "cancel-join-request",
+                          communityId: membership.community.id,
+                        })
+                          ? "Cancelling…"
+                          : "Cancel request"}
+                      </button>
+                    </Form>
+                  </div>
                 </div>
               ))}
             </div>
@@ -438,8 +671,11 @@ export default function ProfilePage() {
           {!showDeleteConfirm ? (
             <div>
               <p className="text-gray-600 mb-4">
-                Once you delete your account, there is no going back. All your
-                communities, items, and data will be permanently deleted.
+                Once you delete your account, there is no going back. Your
+                items, lending history, and any communities you own will be
+                permanently deleted. Communities with other members must be
+                transferred or archived first. Archived communities you own are
+                deleted for everyone.
               </p>
               <button
                 type="button"
@@ -452,6 +688,14 @@ export default function ProfilePage() {
           ) : (
             <Form method="post" className="space-y-4">
               <input type="hidden" name="action" value="delete-account" />
+              {actionData && "error" in actionData && actionData.error ? (
+                <div
+                  role="alert"
+                  className="rounded-md bg-danger-50 p-3 text-sm text-danger-700"
+                >
+                  {actionData.error}
+                </div>
+              ) : null}
               <div>
                 <label
                   htmlFor="confirmEmail"
@@ -467,6 +711,22 @@ export default function ProfilePage() {
                   required
                   className="w-full rounded-md border border-danger-300 px-3 py-2"
                   placeholder="Enter your email to confirm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="deletePassword"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Current password
+                </label>
+                <input
+                  type="password"
+                  id="deletePassword"
+                  name="password"
+                  required
+                  autoComplete="current-password"
+                  className="w-full rounded-md border border-danger-300 px-3 py-2"
                 />
               </div>
               <div className="flex gap-3">

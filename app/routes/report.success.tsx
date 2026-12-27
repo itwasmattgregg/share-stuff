@@ -35,15 +35,10 @@ export default function ReportSuccessPage() {
           <li>
             • Your report has been received and will be reviewed by our team
           </li>
-          <li>• We may contact you for additional information if needed</li>
+          <li>• We may contact you by email if we need more information</li>
           <li>
             • Appropriate action will be taken based on our community guidelines
           </li>
-          <li>
-            • You will be notified of the outcome (while respecting everyone's
-            privacy)
-          </li>
-          <li>• Reports are typically reviewed within 24-48 hours</li>
         </ul>
       </div>
 
@@ -55,10 +50,23 @@ export default function ReportSuccessPage() {
           If you're experiencing harassment or feel unsafe, you can:
         </p>
         <ul className="text-primary-800 space-y-2 text-left">
-          <li>• Block the user who is causing issues</li>
-          <li>• Leave the community if the issue is community-specific</li>
-          <li>• Contact the community creator directly</li>
-          <li>• Reach out to platform administrators for urgent matters</li>
+          <li>
+            • Cancel or decline pending requests with that person, starting from
+            your{" "}
+            <Link to="/lending" className="underline">
+              lending page
+            </Link>
+          </li>
+          <li>
+            • Leave the community from{" "}
+            <Link to="/profile" className="underline">
+              your profile
+            </Link>
+          </li>
+          <li>
+            • Ask the community's owner to remove the person from the community
+          </li>
+          <li>• Contact local emergency services if you are in danger</li>
         </ul>
       </div>
 

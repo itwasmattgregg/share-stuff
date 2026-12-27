@@ -12,6 +12,10 @@ export type {
   CommunityMembership,
 };
 
+const approvedMemberCount = {
+  select: { memberships: { where: { status: "APPROVED" } } },
+};
+
 export async function getCommunity({ id }: { id: string }) {
   return prisma.community.findUnique({
     where: { id },
@@ -36,11 +40,7 @@ export async function getCommunities() {
       owner: {
         select: { id: true, email: true, name: true },
       },
-      _count: {
-        select: {
-          memberships: true,
-        },
-      },
+      _count: approvedMemberCount,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -65,11 +65,7 @@ export async function getUserCommunities({ userId }: { userId: string }) {
       owner: {
         select: { id: true, email: true, name: true },
       },
-      _count: {
-        select: {
-          memberships: true,
-        },
-      },
+      _count: approvedMemberCount,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -107,14 +103,86 @@ export async function createCommunity({
 
 export async function updateCommunity({
   id,
+  name,
+  description,
+  rules,
   isListed,
 }: {
   id: string;
-  isListed: boolean;
+  name?: string;
+  description?: string | null;
+  rules?: string | null;
+  isListed?: boolean;
 }) {
   return prisma.community.update({
     where: { id },
-    data: { isListed },
+    data: { name, description, rules, isListed },
+  });
+}
+
+/**
+ * Hands the community to an existing approved member. The previous owner stays
+ * on as an approved member.
+ */
+export async function transferCommunityOwnership({
+  communityId,
+  currentOwnerId,
+  newOwnerId,
+}: {
+  communityId: string;
+  currentOwnerId: string;
+  newOwnerId: string;
+}) {
+  if (newOwnerId === currentOwnerId) {
+    throw new Error("You already own this community.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const membership = await tx.communityMembership.findUnique({
+      where: { userId_communityId: { userId: newOwnerId, communityId } },
+      include: {
+        community: { select: { name: true } },
+        user: { select: { name: true, email: true } },
+      },
+    });
+
+    if (membership?.status !== "APPROVED") {
+      throw new Error("Choose a current member to take over this community.");
+    }
+
+    const { count } = await tx.community.updateMany({
+      where: { id: communityId, ownerId: currentOwnerId },
+      data: { ownerId: newOwnerId },
+    });
+
+    if (count === 0) {
+      throw new Error("You no longer own this community.");
+    }
+
+    await tx.communityMembership.upsert({
+      where: { userId_communityId: { userId: currentOwnerId, communityId } },
+      update: { status: "APPROVED" },
+      create: { userId: currentOwnerId, communityId, status: "APPROVED" },
+    });
+
+    return membership;
+  });
+}
+
+/** Active communities that would disappear from under other members. */
+export async function getOwnedCommunitiesWithOtherMembers({
+  userId,
+}: {
+  userId: string;
+}) {
+  return prisma.community.findMany({
+    where: {
+      ownerId: userId,
+      isArchived: false,
+      memberships: { some: { status: "APPROVED", userId: { not: userId } } },
+    },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
   });
 }
 
@@ -154,9 +222,7 @@ export async function getListedCommunities({ userId }: { userId: string }) {
         where: { userId },
         select: { status: true },
       },
-      _count: {
-        select: { memberships: true },
-      },
+      _count: approvedMemberCount,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -173,16 +239,16 @@ export async function requestToJoinCommunity({
     throw new Error("This community has been archived");
   }
 
-  return prisma.communityMembership.upsert({
+  // An existing membership is left as it is: re-requesting must not demote a
+  // member or reopen a request the owner already turned down.
+  const membership = await prisma.communityMembership.upsert({
     where: {
       userId_communityId: {
         userId,
         communityId,
       },
     },
-    update: {
-      status: "PENDING",
-    },
+    update: {},
     create: {
       userId,
       communityId,
@@ -192,6 +258,29 @@ export async function requestToJoinCommunity({
       community: { select: { name: true } },
     },
   });
+
+  if (membership.status === "REJECTED") {
+    throw new Error(
+      "The owner of this community is not accepting requests from you."
+    );
+  }
+
+  return membership;
+}
+
+/** Withdraws the user's own request. Returns false if it is no longer pending. */
+export async function cancelJoinRequest({
+  userId,
+  communityId,
+}: {
+  userId: string;
+  communityId: string;
+}) {
+  const { count } = await prisma.communityMembership.deleteMany({
+    where: { userId, communityId, status: "PENDING" },
+  });
+
+  return count > 0;
 }
 
 export async function getPendingMemberships({
@@ -212,17 +301,69 @@ export async function getPendingMemberships({
   });
 }
 
+/**
+ * Approves or rejects a pending request. The membership must belong to the
+ * community the caller has already been authorized for.
+ */
 export async function updateMembershipStatus({
   membershipId,
+  communityId,
   status,
 }: {
   membershipId: string;
-  status: MembershipStatus;
+  communityId: string;
+  status: "APPROVED" | "REJECTED";
 }) {
-  return prisma.communityMembership.update({
-    where: { id: membershipId },
+  const membership = await prisma.communityMembership.findFirst({
+    where: { id: membershipId, communityId },
+    include: {
+      community: { select: { id: true, name: true, ownerId: true } },
+      user: { select: { name: true, email: true } },
+    },
+  });
+
+  if (!membership) {
+    throw new Response("Membership not found", { status: 404 });
+  }
+
+  if (membership.userId === membership.community.ownerId) {
+    throw new Response("The owner's membership cannot be changed", {
+      status: 400,
+    });
+  }
+
+  const { count } = await prisma.communityMembership.updateMany({
+    where: { id: membershipId, communityId, status: "PENDING" },
     data: { status },
   });
+
+  if (count === 0) {
+    throw new Response("This request has already been handled", {
+      status: 400,
+    });
+  }
+
+  return membership;
+}
+
+/**
+ * Clears a rejection or removal so the person can request to join, or use an
+ * invite, again.
+ */
+export async function clearMembershipRejection({
+  membershipId,
+  communityId,
+}: {
+  membershipId: string;
+  communityId: string;
+}) {
+  const { count } = await prisma.communityMembership.deleteMany({
+    where: { id: membershipId, communityId, status: "REJECTED" },
+  });
+
+  if (count === 0) {
+    throw new Response("Membership not found", { status: 404 });
+  }
 }
 
 export async function isUserMemberOfCommunity({
