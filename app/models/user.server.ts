@@ -10,6 +10,16 @@ export async function getUserById(id: User["id"]) {
   return prisma.user.findUnique({ where: { id } });
 }
 
+/** Cheap check for every authenticated request. */
+export async function getAccountStatus(id: User["id"]) {
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { suspendedAt: true },
+  });
+  if (!user) return "missing" as const;
+  return user.suspendedAt ? ("suspended" as const) : ("active" as const);
+}
+
 /**
  * New accounts are stored with a normalised email, but older rows may contain
  * capitals, so fall back to a case-insensitive match when the normalised
@@ -123,6 +133,11 @@ export async function verifyLogin(
 
   if (!isValid) {
     return { status: "invalid" as const };
+  }
+
+  // Only revealed to someone who knows the password.
+  if (user.suspendedAt) {
+    return { status: "suspended" as const };
   }
 
   if (!user.emailVerifiedAt) {

@@ -15,6 +15,8 @@ import {
   rateLimitResponseInit,
 } from "~/utils/rate-limit.server";
 
+const SUSPENDED_MESSAGE = "This account has been suspended.";
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await getUserId(request);
   const url = new URL(request.url);
@@ -76,6 +78,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
+  if (loginResult.status === "suspended") {
+    return json(
+      { errors: { email: SUSPENDED_MESSAGE, password: null } },
+      { status: 403 }
+    );
+  }
+
   if (loginResult.status === "unverified") {
     return json(
       {
@@ -107,6 +116,9 @@ export default function LoginPage() {
   const redirectTo = searchParams.get("redirectTo") || "/communities";
   const actionData = useActionData<typeof action>();
   const isSubmitting = useIsSubmitting();
+  // Set when an existing session was ended because of a suspension.
+  const showSuspendedNotice =
+    searchParams.has("suspended") && !actionData?.errors;
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const unverifiedEmail =
@@ -132,6 +144,14 @@ export default function LoginPage() {
             <ShareStuffLogo />
           </Link>
         </div>
+        {showSuspendedNotice ? (
+          <div
+            role="alert"
+            className="mb-6 rounded-md bg-danger-50 p-3 text-sm text-danger-700"
+          >
+            {SUSPENDED_MESSAGE} You have been signed out.
+          </div>
+        ) : null}
         <Form method="post" className="space-y-6">
           <div>
             <label

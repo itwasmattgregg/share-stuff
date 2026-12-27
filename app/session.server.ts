@@ -2,7 +2,7 @@ import { createCookieSessionStorage, redirect } from "@remix-run/node";
 import invariant from "tiny-invariant";
 
 import type { User } from "~/models/user.server";
-import { getUserById } from "~/models/user.server";
+import { getAccountStatus, getUserById } from "~/models/user.server";
 import type { FlashMessage } from "~/utils/flash";
 
 invariant(process.env.SESSION_SECRET, "SESSION_SECRET must be set");
@@ -87,33 +87,64 @@ export async function redirectWithFlash(
   });
 }
 
-export async function getUserId(
+/** The id in the cookie. The account may since have been suspended or deleted. */
+async function getSessionUserId(
   request: Request
 ): Promise<User["id"] | undefined> {
   const session = await getSession(request);
-  const userId = session.get(USER_SESSION_KEY);
-  return userId;
+  return session.get(USER_SESSION_KEY);
+}
+
+/**
+ * The signed-in user's id. Undefined for suspended and deleted accounts, so
+ * pages like /login never bounce them back into the app.
+ */
+export async function getUserId(
+  request: Request
+): Promise<User["id"] | undefined> {
+  const userId = await getSessionUserId(request);
+  if (!userId) return undefined;
+  return (await getAccountStatus(userId)) === "active" ? userId : undefined;
+}
+
+/** Ends the session and explains why on the login page. */
+async function logoutSuspended(request: Request) {
+  const session = await getSession(request);
+  return redirect("/login?suspended=1", {
+    headers: { "Set-Cookie": await sessionStorage.destroySession(session) },
+  });
 }
 
 export async function getUser(request: Request) {
-  const userId = await getUserId(request);
-  if (userId === undefined) return null;
+  const userId = await getSessionUserId(request);
+  if (!userId) return null;
 
   const user = await getUserById(userId);
-  if (user) return user;
+  if (!user) throw await logout(request);
 
-  throw await logout(request);
+  if (user.suspendedAt) {
+    // The root loader calls this on every page, including the redirect's
+    // destination, which must not redirect to itself.
+    if (new URL(request.url).pathname === "/login") return null;
+    throw await logoutSuspended(request);
+  }
+
+  return user;
 }
 
 export async function requireUserId(
   request: Request,
   redirectTo: string = new URL(request.url).pathname
 ) {
-  const userId = await getUserId(request);
+  const userId = await getSessionUserId(request);
   if (!userId) {
     const searchParams = new URLSearchParams([["redirectTo", redirectTo]]);
     throw redirect(`/login?${searchParams}`);
   }
+
+  const status = await getAccountStatus(userId);
+  if (status === "suspended") throw await logoutSuspended(request);
+  if (status === "missing") throw await logout(request);
   return userId;
 }
 

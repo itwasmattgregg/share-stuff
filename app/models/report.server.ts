@@ -1,4 +1,5 @@
 import { prisma } from "~/db.server";
+import { recordAdminAction } from "~/models/audit.server";
 
 export type ReportTarget = { reportType: "COMMUNITY" | "USER"; targetId: string };
 
@@ -132,16 +133,33 @@ export async function createReport({
   });
 }
 
+/** Returns null if the report no longer exists. */
 export async function updateReportStatus({
   id,
   status,
+  actorId,
 }: {
   id: string;
   status: "PENDING" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
+  actorId: string;
 }) {
-  return prisma.report.update({
-    where: { id },
-    data: { status },
+  return prisma.$transaction(async (tx) => {
+    const report = await tx.report.findUnique({ where: { id } });
+    if (!report || report.status === status) return report;
+
+    const updated = await tx.report.update({ where: { id }, data: { status } });
+    await recordAdminAction(
+      {
+        actorId,
+        action: "REPORT_STATUS_CHANGED",
+        targetType: "REPORT",
+        targetId: id,
+        targetLabel: report.reason,
+        details: `${report.status} → ${status}`,
+      },
+      tx
+    );
+    return updated;
   });
 }
 
@@ -219,7 +237,7 @@ export async function enrichReportsWithTargets<
         targetLabel = user
           ? user.name || user.email
           : `Deleted user (${report.targetId})`;
-        targetLink = user ? `/admin/users#user-${user.id}` : null;
+        targetLink = user ? `/admin/users/${user.id}` : null;
       } else if (report.reportType === "COMMUNITY") {
         const community = communityById.get(report.targetId);
         targetLabel = community

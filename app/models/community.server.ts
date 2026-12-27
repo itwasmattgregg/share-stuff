@@ -4,6 +4,7 @@ import type {
 } from "@prisma/client";
 
 import { prisma } from "~/db.server";
+import { recordAdminAction } from "~/models/audit.server";
 
 export type MembershipStatus = "PENDING" | "APPROVED" | "REJECTED";
 
@@ -186,13 +187,56 @@ export async function getOwnedCommunitiesWithOtherMembers({
   });
 }
 
+/**
+ * With `adminId`, this is an admin acting from the admin pages: the change is
+ * audited, and an archived community can then only be restored by an admin.
+ * Without it, callers must refuse to restore an `archivedByAdmin` community.
+ */
 export async function setCommunityArchived({
   id,
   isArchived,
+  adminId,
 }: {
   id: string;
   isArchived: boolean;
+  adminId?: string;
 }) {
+  if (adminId) {
+    return prisma.$transaction(async (tx) => {
+      const before = await tx.community.findUniqueOrThrow({ where: { id } });
+      if (
+        before.isArchived === isArchived &&
+        before.archivedByAdmin === isArchived
+      ) {
+        return before;
+      }
+
+      const community = await tx.community.update({
+        where: { id },
+        data: {
+          isArchived,
+          archivedByAdmin: isArchived,
+          ...(isArchived ? { isListed: false } : {}),
+        },
+      });
+      await recordAdminAction(
+        {
+          actorId: adminId,
+          action: isArchived ? "COMMUNITY_ARCHIVED" : "COMMUNITY_RESTORED",
+          targetType: "COMMUNITY",
+          targetId: id,
+          targetLabel: community.name,
+          details:
+            isArchived && before.isArchived
+              ? "Already archived by its owner, who can no longer restore it"
+              : undefined,
+        },
+        tx
+      );
+      return community;
+    });
+  }
+
   return prisma.community.update({
     where: { id },
     data: {
