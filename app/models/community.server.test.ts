@@ -69,4 +69,31 @@ describe("requestToJoinCommunity", () => {
       requestToJoinCommunity({ userId: "user-1", communityId: "community-1" })
     ).rejects.toThrow("This community has been archived");
   });
+
+  it("leaves an existing membership unchanged", async () => {
+    prismaMock.community.findUnique.mockResolvedValue({ isArchived: false });
+    prismaMock.communityMembership.upsert.mockResolvedValue({
+      status: "APPROVED",
+    });
+
+    await requestToJoinCommunity({
+      userId: "user-1",
+      communityId: "community-1",
+    });
+
+    expect(prismaMock.communityMembership.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: {} })
+    );
+  });
+
+  it("refuses people the owner has already turned down", async () => {
+    prismaMock.community.findUnique.mockResolvedValue({ isArchived: false });
+    prismaMock.communityMembership.upsert.mockResolvedValue({
+      status: "REJECTED",
+    });
+
+    await expect(
+      requestToJoinCommunity({ userId: "user-1", communityId: "community-1" })
+    ).rejects.toThrow("not accepting requests from you");
+  });
 });

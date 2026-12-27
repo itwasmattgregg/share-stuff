@@ -1,20 +1,32 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
-import { Form, Link, useLoaderData, useNavigation } from "@remix-run/react";
+import {
+  Form,
+  Link,
+  useActionData,
+  useLoaderData,
+  useNavigation,
+} from "@remix-run/react";
+import { useId } from "react";
 
 import {
+  getOpenLoanCounts,
+  removeCommunityMember,
+} from "~/models/community-membership.server";
+import {
+  clearMembershipRejection,
   getCommunity,
   getPendingMemberships,
   updateMembershipStatus,
   updateCommunity,
   setCommunityArchived,
   isUserOwnerOfCommunity,
+  transferCommunityOwnership,
 } from "~/models/community.server";
 import ToggleSwitch from "~/components/ToggleSwitch";
 import { createNotification } from "~/models/notification.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
-import { successFlash } from "~/utils/flash";
-import { prisma } from "~/db.server";
+import { errorFlash, successFlash } from "~/utils/flash";
 import {
   isNavigationSubmittingFields,
   submitButtonClassName,
@@ -34,16 +46,17 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Unauthorized", { status: 403 });
   }
 
-  const [community, pendingMemberships] = await Promise.all([
+  const [community, pendingMemberships, openLoanCounts] = await Promise.all([
     getCommunity({ id: communityId }),
     getPendingMemberships({ communityId }),
+    getOpenLoanCounts({ communityId }),
   ]);
 
   if (!community) {
     throw new Response("Community not found", { status: 404 });
   }
 
-  return json({ community, pendingMemberships });
+  return json({ community, pendingMemberships, openLoanCounts });
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -89,54 +102,146 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     );
   }
 
-  const membershipId = formData.get("membershipId");
-  const status = formData.get("status");
+  const managePath = `/communities/${communityId}/manage`;
 
-  if (typeof membershipId !== "string" || typeof status !== "string") {
+  if (intent === "update-details") {
+    const name = formData.get("name");
+    const description = formData.get("description");
+    const rules = formData.get("rules");
+
+    if (typeof name !== "string" || name.trim().length === 0) {
+      return json(
+        { errors: { name: "Community name is required" } },
+        { status: 400 }
+      );
+    }
+
+    await updateCommunity({
+      id: communityId,
+      name: name.trim(),
+      ...(typeof description === "string"
+        ? { description: description.trim() || null }
+        : {}),
+      ...(typeof rules === "string" ? { rules: rules.trim() || null } : {}),
+    });
+
+    return redirectWithFlash(
+      request,
+      managePath,
+      successFlash("Community details saved.")
+    );
+  }
+
+  if (intent === "transfer-ownership") {
+    const newOwnerId = formData.get("newOwnerId");
+
+    if (typeof newOwnerId !== "string" || newOwnerId.length === 0) {
+      return redirectWithFlash(
+        request,
+        managePath,
+        errorFlash("Choose a member to take over this community.")
+      );
+    }
+
+    let newOwner;
+    try {
+      newOwner = await transferCommunityOwnership({
+        communityId,
+        currentOwnerId: userId,
+        newOwnerId,
+      });
+    } catch (error) {
+      return redirectWithFlash(
+        request,
+        managePath,
+        errorFlash(
+          error instanceof Error
+            ? error.message
+            : "Unable to transfer ownership."
+        )
+      );
+    }
+
+    await createNotification({
+      userId: newOwnerId,
+      type: "COMMUNITY_APPROVED",
+      title: "You Now Own a Community",
+      message: `Ownership of "${newOwner.community.name}" was transferred to you. You can now manage its members and settings.`,
+      link: managePath,
+    });
+
+    return redirectWithFlash(
+      request,
+      `/communities/${communityId}`,
+      successFlash(
+        `${newOwner.user.name || newOwner.user.email} now owns ${
+          newOwner.community.name
+        }. You're still a member.`
+      )
+    );
+  }
+
+  const membershipId = formData.get("membershipId");
+
+  if (typeof membershipId !== "string") {
     throw new Response("Invalid request", { status: 400 });
   }
 
-  await updateMembershipStatus({
+  if (intent === "remove-member") {
+    const removed = await removeCommunityMember({ communityId, membershipId });
+    return redirectWithFlash(
+      request,
+      managePath,
+      successFlash(
+        `${removed.user.name || removed.user.email} has been removed.`
+      )
+    );
+  }
+
+  if (intent === "allow-rejoin") {
+    await clearMembershipRejection({ communityId, membershipId });
+    return redirectWithFlash(
+      request,
+      managePath,
+      successFlash("They can now request to join or use an invite link again.")
+    );
+  }
+
+  const status = formData.get("status");
+
+  if (intent !== null || (status !== "APPROVED" && status !== "REJECTED")) {
+    throw new Response("Invalid request", { status: 400 });
+  }
+
+  const membership = await updateMembershipStatus({
     membershipId,
-    status: status as "APPROVED" | "REJECTED",
+    communityId,
+    status,
   });
 
   // Notify the user about the membership status change
-  const membership = await prisma.communityMembership.findUnique({
-    where: { id: membershipId },
-    include: {
-      community: {
-        select: { id: true, name: true },
-      },
-      user: {
-        select: { name: true, email: true },
-      },
-    },
-  });
+  await createNotification(
+    status === "APPROVED"
+      ? {
+          userId: membership.userId,
+          type: "COMMUNITY_APPROVED",
+          title: "Community Join Request Approved",
+          message: `Your request to join "${membership.community.name}" has been approved!`,
+          link: `/communities/${membership.community.id}`,
+        }
+      : {
+          userId: membership.userId,
+          type: "COMMUNITY_REJECTED",
+          title: "Community Join Request Rejected",
+          message: `Your request to join "${membership.community.name}" has been rejected.`,
+        }
+  );
 
-  if (membership) {
-    const notificationType = status === "APPROVED" ? "COMMUNITY_APPROVED" : "COMMUNITY_REJECTED";
-    const title = status === "APPROVED" 
-      ? "Community Join Request Approved"
-      : "Community Join Request Rejected";
-    const message = status === "APPROVED"
-      ? `Your request to join "${membership.community.name}" has been approved!`
-      : `Your request to join "${membership.community.name}" has been rejected.`;
-
-    await createNotification({
-      userId: membership.userId,
-      type: notificationType,
-      title,
-      message,
-      link: status === "APPROVED" ? `/communities/${communityId}` : undefined,
-    });
-  }
-
-  const memberName = membership?.user.name || membership?.user.email || "member";
+  const memberName = membership.user.name || membership.user.email;
 
   return redirectWithFlash(
     request,
-    `/communities/${communityId}/manage`,
+    managePath,
     successFlash(
       status === "APPROVED"
         ? `${memberName} is now a member.`
@@ -145,9 +250,37 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   );
 };
 
+function removeMemberConfirmation(name: string, openLoans: number) {
+  const loanWarning =
+    openLoans > 0
+      ? ` ${openLoans} ${
+          openLoans === 1 ? "item is" : "items are"
+        } still on loan between them and this community. Loans stay open until they're returned.`
+      : "";
+
+  return `Remove ${name} from this community? Their pending and approved requests with members they share no other community with will be closed.${loanWarning}`;
+}
+
 export default function CommunityManagePage() {
   const data = useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  // The communities layout renders this page twice (mobile and desktop), so
+  // fixed ids would collide.
+  const fieldId = useId();
+  const nameError =
+    actionData && "errors" in actionData ? actionData.errors.name : null;
+  const isSavingDetails = isNavigationSubmittingFields(navigation, {
+    intent: "update-details",
+  });
+  const isTransferring = isNavigationSubmittingFields(navigation, {
+    intent: "transfer-ownership",
+  });
+  const transferCandidates = data.community.memberships.filter(
+    (membership) =>
+      membership.status === "APPROVED" &&
+      membership.userId !== data.community.ownerId
+  );
 
   return (
     <div className="max-w-4xl">
@@ -197,22 +330,76 @@ export default function CommunityManagePage() {
           <h3 className="text-lg font-semibold mb-4">Community Information</h3>
           <div className="rounded-lg border border-gray-200 bg-white p-6">
             <div className="space-y-4">
-              <div>
-                <h4 className="font-medium">Name</h4>
-                <p className="text-gray-600">{data.community.name}</p>
-              </div>
-              {data.community.description && (
+              <Form method="post" className="space-y-4">
+                <input type="hidden" name="intent" value="update-details" />
                 <div>
-                  <h4 className="font-medium">Description</h4>
-                  <p className="text-gray-600">{data.community.description}</p>
+                  <label
+                    htmlFor={`${fieldId}-name`}
+                    className="block text-sm font-medium text-gray-700"
+                  >
+                    Community Name *
+                  </label>
+                  <input
+                    id={`${fieldId}-name`}
+                    name="name"
+                    type="text"
+                    required
+                    defaultValue={data.community.name}
+                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-base min-h-[44px]"
+                    aria-invalid={nameError ? true : undefined}
+                    aria-describedby={
+                      nameError ? `${fieldId}-name-error` : undefined
+                    }
+                  />
+                  {nameError ? (
+                    <div
+                      className="pt-1 text-danger-700"
+                      id={`${fieldId}-name-error`}
+                    >
+                      {nameError}
+                    </div>
+                  ) : null}
                 </div>
-              )}
-              {data.community.rules && (
                 <div>
-                  <h4 className="font-medium">Rules</h4>
-                  <p className="text-gray-600">{data.community.rules}</p>
+                  <label
+                    htmlFor={`${fieldId}-description`}
+                    className="block text-sm font-medium text-gray-700"
+                  >
+                    Description
+                  </label>
+                  <textarea
+                    id={`${fieldId}-description`}
+                    name="description"
+                    rows={3}
+                    defaultValue={data.community.description ?? ""}
+                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-base"
+                  />
                 </div>
-              )}
+                <div>
+                  <label
+                    htmlFor={`${fieldId}-rules`}
+                    className="block text-sm font-medium text-gray-700"
+                  >
+                    Community Rules
+                  </label>
+                  <textarea
+                    id={`${fieldId}-rules`}
+                    name="rules"
+                    rows={4}
+                    defaultValue={data.community.rules ?? ""}
+                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-base"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSavingDetails}
+                  className={submitButtonClassName(
+                    "rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-600"
+                  )}
+                >
+                  {isSavingDetails ? "Saving…" : "Save Details"}
+                </button>
+              </Form>
               <div>
                 <h4 className="font-medium">Statistics</h4>
                 <div className="mt-2 grid grid-cols-2 gap-4 text-sm">
@@ -385,6 +572,9 @@ export default function CommunityManagePage() {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Joined
                   </th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -411,12 +601,161 @@ export default function CommunityManagePage() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                       {new Date(membership.createdAt).toLocaleDateString()}
                     </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
+                      {membership.userId === data.community.ownerId ? (
+                        <span className="text-gray-500">Owner</span>
+                      ) : membership.status === "APPROVED" ? (
+                        <Form method="post" className="inline">
+                          <input
+                            type="hidden"
+                            name="intent"
+                            value="remove-member"
+                          />
+                          <input
+                            type="hidden"
+                            name="membershipId"
+                            value={membership.id}
+                          />
+                          <button
+                            type="submit"
+                            disabled={isNavigationSubmittingFields(navigation, {
+                              intent: "remove-member",
+                              membershipId: membership.id,
+                            })}
+                            className={submitButtonClassName(
+                              "font-medium text-danger-600 hover:text-danger-700"
+                            )}
+                            onClick={(event) => {
+                              if (
+                                !confirm(
+                                  removeMemberConfirmation(
+                                    membership.user.name ||
+                                      membership.user.email,
+                                    data.openLoanCounts[membership.userId] ?? 0
+                                  )
+                                )
+                              ) {
+                                event.preventDefault();
+                              }
+                            }}
+                          >
+                            {isNavigationSubmittingFields(navigation, {
+                              intent: "remove-member",
+                              membershipId: membership.id,
+                            })
+                              ? "Removing…"
+                              : "Remove"}
+                          </button>
+                        </Form>
+                      ) : membership.status === "REJECTED" ? (
+                        <Form method="post" className="inline">
+                          <input
+                            type="hidden"
+                            name="intent"
+                            value="allow-rejoin"
+                          />
+                          <input
+                            type="hidden"
+                            name="membershipId"
+                            value={membership.id}
+                          />
+                          <button
+                            type="submit"
+                            disabled={isNavigationSubmittingFields(navigation, {
+                              intent: "allow-rejoin",
+                              membershipId: membership.id,
+                            })}
+                            className={submitButtonClassName(
+                              "font-medium text-primary-600 hover:text-primary-800"
+                            )}
+                          >
+                            {isNavigationSubmittingFields(navigation, {
+                              intent: "allow-rejoin",
+                              membershipId: membership.id,
+                            })
+                              ? "Saving…"
+                              : "Allow to rejoin"}
+                          </button>
+                        </Form>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
+      </div>
+
+      <div className="mt-8 rounded-lg border border-neutral-200 bg-white p-6">
+        <h3 className="text-lg font-semibold mb-2">Transfer Ownership</h3>
+        <p className="text-sm text-neutral-600 mb-4">
+          Hand this community to another member. They will manage its members and
+          settings, and you will stay on as a member.
+        </p>
+        {transferCandidates.length === 0 ? (
+          <p className="text-sm text-neutral-500">
+            There are no other members to transfer this community to yet.
+          </p>
+        ) : (
+          <Form
+            method="post"
+            className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          >
+            <input type="hidden" name="intent" value="transfer-ownership" />
+            <div className="flex-1">
+              <label
+                htmlFor={`${fieldId}-new-owner`}
+                className="block text-sm font-medium text-gray-700"
+              >
+                New owner
+              </label>
+              <select
+                id={`${fieldId}-new-owner`}
+                name="newOwnerId"
+                required
+                defaultValue=""
+                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-base min-h-[44px]"
+              >
+                <option value="" disabled>
+                  Choose a member
+                </option>
+                {transferCandidates.map((membership) => (
+                  <option key={membership.userId} value={membership.userId}>
+                    {membership.user.name
+                      ? `${membership.user.name} (${membership.user.email})`
+                      : membership.user.email}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={isTransferring}
+              className={submitButtonClassName(
+                "rounded-lg bg-neutral-700 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 min-h-[44px]"
+              )}
+              onClick={(event) => {
+                const select = event.currentTarget.form?.elements.namedItem(
+                  "newOwnerId"
+                ) as HTMLSelectElement | null;
+                // Let the browser's required-field message show instead.
+                if (!select?.value) return;
+
+                const newOwnerName = select.selectedOptions[0]?.text;
+                if (
+                  !confirm(
+                    `Make ${newOwnerName} the owner of "${data.community.name}"? You will no longer be able to manage it, and only they can give it back.`
+                  )
+                ) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              {isTransferring ? "Transferring…" : "Transfer Ownership"}
+            </button>
+          </Form>
+        )}
       </div>
 
       {!data.community.isArchived ? (
