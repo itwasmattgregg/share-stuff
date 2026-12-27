@@ -16,6 +16,9 @@ primary_region = "sjc"  # San Jose, California
   # Public Turnstile sitekey + production frontend hostnames (no localhost).
   TURNSTILE_SITEKEY = "0x4AAAAAAFnI9rGJ5idY4yjl"
   TURNSTILE_HOSTNAMES = "share-stuff.com,share-stuff.fly.dev"
+  # Web Push. The public key may be committed here once generated; the private
+  # key and VAPID_SUBJECT are set with fly secrets. See DEPLOYMENT.md.
+  # VAPID_PUBLIC_KEY = ""
 
 [http_service]
   internal_port = 8080
