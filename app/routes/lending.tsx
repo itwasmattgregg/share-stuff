@@ -16,12 +16,21 @@ import {
   formatDueDate,
   getBorrowerRequestStatusLabel,
   getQueuePositionForUser,
+  isLendingRequestOverdue,
 } from "~/utils/lending-request";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
   const requests = await getLendingRequestsForUser({ userId });
-  return json({ requests, userId });
+  const now = new Date();
+
+  return json({
+    requests: requests.map((lendingRequest) => ({
+      ...lendingRequest,
+      isOverdue: isLendingRequestOverdue(lendingRequest, now),
+    })),
+    userId,
+  });
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -50,10 +59,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await notifyLendingRequestStatusChange({
       lendingRequest,
       status: "CANCELLED",
-      links: {
-        requester: "/lending",
-        owner: `/items/${lendingRequest.item.id}`,
-      },
+      ownerLink: `/items/${lendingRequest.item.id}`,
     });
 
     return redirect("/lending");
@@ -68,10 +74,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await notifyLendingRequestStatusChange({
       lendingRequest,
       status: "BORROWED",
-      links: {
-        requester: "/lending",
-        owner: `/items/${lendingRequest.item.id}`,
-      },
+      ownerLink: `/items/${lendingRequest.item.id}`,
     });
 
     return redirect("/lending");
@@ -151,6 +154,28 @@ function requestStatusClassName(status: string) {
   }
 }
 
+function DueDateText({
+  request,
+}: {
+  request: { status: string; dueDate: string | null; isOverdue: boolean };
+}) {
+  if (!request.dueDate) {
+    return null;
+  }
+
+  return (
+    <p className="mt-1 text-sm text-neutral-600">
+      {request.status === "BORROWED" ? "Due back" : "Suggested return"}{" "}
+      {formatDueDate(request.dueDate)}
+      {request.isOverdue ? (
+        <span className="ml-2 inline-flex rounded-full bg-danger-100 px-2 py-0.5 text-xs font-medium text-danger-800">
+          Overdue
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
 export default function LendingDashboardPage() {
   const data = useLoaderData<typeof loader>();
   const { myRequests, requestsForMyItems } = partitionLendingRequests(
@@ -218,11 +243,7 @@ export default function LendingDashboardPage() {
                                 Queue position #{queue.position} of {queue.total}
                               </p>
                             ) : null}
-                            {request.dueDate ? (
-                              <p className="mt-1 text-sm text-neutral-600">
-                                Suggested return {formatDueDate(request.dueDate)}
-                              </p>
-                            ) : null}
+                            <DueDateText request={request} />
                             {request.requestNote && (
                               <p className="mt-2 text-sm text-neutral-700">
                                 "{request.requestNote}"
@@ -255,51 +276,56 @@ export default function LendingDashboardPage() {
                                   request.createdAt
                                 )}`}
                           </span>
-                          {request.status === "PENDING" ? (
-                            <Form method="post">
-                              <input
-                                type="hidden"
-                                name="requestId"
-                                value={request.id}
-                              />
-                              <input type="hidden" name="intent" value="cancel" />
-                              <button
-                                type="submit"
-                                className="text-sm font-medium text-danger-700 hover:text-danger-800"
-                                onClick={(event) => {
-                                  if (
-                                    !confirm(
-                                      "Cancel this borrow request?"
-                                    )
-                                  ) {
-                                    event.preventDefault();
-                                  }
-                                }}
-                              >
-                                Cancel request
-                              </button>
-                            </Form>
-                          ) : null}
-                          {request.status === "APPROVED" ? (
-                            <Form method="post">
-                              <input
-                                type="hidden"
-                                name="requestId"
-                                value={request.id}
-                              />
-                              <input
-                                type="hidden"
-                                name="intent"
-                                value="mark-picked-up"
-                              />
-                              <button
-                                type="submit"
-                                className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700"
-                              >
-                                Mark as picked up
-                              </button>
-                            </Form>
-                          ) : null}
+                          <div className="flex items-center gap-4">
+                            {request.status === "PENDING" ||
+                            request.status === "APPROVED" ? (
+                              <Form method="post">
+                                <input
+                                  type="hidden"
+                                  name="requestId"
+                                  value={request.id}
+                                />
+                                <input type="hidden" name="intent" value="cancel" />
+                                <button
+                                  type="submit"
+                                  className="text-sm font-medium text-danger-700 hover:text-danger-800"
+                                  onClick={(event) => {
+                                    if (
+                                      !confirm(
+                                        request.status === "APPROVED"
+                                          ? "Cancel this request? You'll give up your approved pickup."
+                                          : "Cancel this borrow request?"
+                                      )
+                                    ) {
+                                      event.preventDefault();
+                                    }
+                                  }}
+                                >
+                                  Cancel request
+                                </button>
+                              </Form>
+                            ) : null}
+                            {request.status === "APPROVED" ? (
+                              <Form method="post">
+                                <input
+                                  type="hidden"
+                                  name="requestId"
+                                  value={request.id}
+                                />
+                                <input
+                                  type="hidden"
+                                  name="intent"
+                                  value="mark-picked-up"
+                                />
+                                <button
+                                  type="submit"
+                                  className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700"
+                                >
+                                  Mark as picked up
+                                </button>
+                              </Form>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     );
@@ -324,11 +350,7 @@ export default function LendingDashboardPage() {
                             <p className="text-sm text-neutral-600 mt-1">
                               From {request.itemOwner.name || request.itemOwner.email}
                             </p>
-                            {request.dueDate ? (
-                              <p className="mt-1 text-sm text-neutral-600">
-                                Suggested return {formatDueDate(request.dueDate)}
-                              </p>
-                            ) : null}
+                            <DueDateText request={request} />
                             {request.requestNote && (
                               <p className="mt-2 text-sm text-neutral-700">
                                 "{request.requestNote}"
@@ -396,11 +418,7 @@ export default function LendingDashboardPage() {
                         Requested by{" "}
                         {request.requester.name || request.requester.email}
                       </p>
-                      {request.dueDate ? (
-                        <p className="mt-1 text-sm text-neutral-600">
-                          Suggested return {formatDueDate(request.dueDate)}
-                        </p>
-                      ) : null}
+                      <DueDateText request={request} />
                       {request.requestNote && (
                         <p className="mt-2 text-sm text-neutral-700">
                           "{request.requestNote}"

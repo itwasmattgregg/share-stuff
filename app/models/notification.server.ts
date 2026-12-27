@@ -3,12 +3,15 @@ import { prisma } from "~/db.server";
 export type NotificationType =
   | "COMMUNITY_APPROVED"
   | "COMMUNITY_REJECTED"
+  | "COMMUNITY_JOIN_REQUEST"
   | "LENDING_REQUEST"
   | "LENDING_APPROVED"
   | "LENDING_REJECTED"
   | "LENDING_CANCELLED"
   | "ITEM_BORROWED"
-  | "ITEM_RETURNED";
+  | "ITEM_RETURNED"
+  | "QUEUE_ITEM_AVAILABLE"
+  | "QUEUE_WAITING";
 
 export async function createNotification({
   userId,
@@ -36,16 +39,25 @@ export async function createNotification({
 
 export async function getUserNotifications({
   userId,
-  limit = 50,
+  page = 1,
+  pageSize = 50,
 }: {
   userId: string;
-  limit?: number;
+  page?: number;
+  pageSize?: number;
 }) {
-  return prisma.notification.findMany({
+  // Fetch one extra row to learn whether there is an older page.
+  const rows = await prisma.notification.findMany({
     where: { userId },
-    orderBy: { createdAt: "desc" },
-    take: limit,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * pageSize,
+    take: pageSize + 1,
   });
+
+  return {
+    notifications: rows.slice(0, pageSize),
+    hasOlder: rows.length > pageSize,
+  };
 }
 
 export async function getUnreadNotificationCount({ userId }: { userId: string }) {

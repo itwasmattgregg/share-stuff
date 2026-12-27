@@ -3,11 +3,14 @@ import { json } from "@remix-run/node";
 import { Form, Link, useLoaderData, useNavigation } from "@remix-run/react";
 
 import {
+  getCommunity,
   getListedCommunities,
   requestToJoinCommunity,
 } from "~/models/community.server";
+import { createNotification } from "~/models/notification.server";
+import { getUserById } from "~/models/user.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
-import { successFlash } from "~/utils/flash";
+import { errorFlash, successFlash } from "~/utils/flash";
 import {
   isNavigationSubmittingFields,
   submitButtonClassName,
@@ -28,13 +31,53 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     throw new Response("Invalid request", { status: 400 });
   }
 
-  const membership = await requestToJoinCommunity({ userId, communityId });
+  const community = await getCommunity({ id: communityId });
+
+  if (!community) {
+    throw new Response("Community not found", { status: 404 });
+  }
+
+  const existingStatus = community.memberships.find(
+    (membership) => membership.userId === userId
+  )?.status;
+
+  // requestToJoinCommunity resets any existing membership to PENDING, so stop
+  // here for people who are already in or already waiting.
+  let blockedReason: string | undefined;
+  if (community.ownerId === userId || existingStatus === "APPROVED") {
+    blockedReason = `You're already a member of ${community.name}.`;
+  } else if (existingStatus === "PENDING") {
+    blockedReason = `Your request to join ${community.name} is already waiting for approval.`;
+  } else if (community.isArchived) {
+    blockedReason = `${community.name} has been archived and isn't taking new members.`;
+  }
+
+  if (blockedReason) {
+    return redirectWithFlash(
+      request,
+      "/communities/browse",
+      errorFlash(blockedReason)
+    );
+  }
+
+  await requestToJoinCommunity({ userId, communityId });
+
+  const requester = await getUserById(userId);
+  await createNotification({
+    userId: community.ownerId,
+    type: "COMMUNITY_JOIN_REQUEST",
+    title: "New Join Request",
+    message: `${
+      requester?.name || requester?.email || "Someone"
+    } has asked to join ${community.name}.`,
+    link: `/communities/${community.id}/manage`,
+  });
 
   return redirectWithFlash(
     request,
     "/communities/browse",
     successFlash(
-      `Request sent to ${membership.community.name}. You'll be notified when the owner reviews it.`
+      `Request sent to ${community.name}. You'll be notified when the owner reviews it.`
     )
   );
 };

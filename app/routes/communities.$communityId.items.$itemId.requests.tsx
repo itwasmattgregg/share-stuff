@@ -26,6 +26,7 @@ import {
   formatDueDateInputValue,
   getPendingRequestsOldestFirst,
   HOLDER_LENDING_STATUSES,
+  isLendingRequestOverdue,
   lendingRequestStatusConfirmation,
   parseOptionalDueDate,
 } from "~/utils/lending-request";
@@ -49,7 +50,16 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     throw new Response("Unauthorized", { status: 403 });
   }
 
-  return json({ item, communityId: params.communityId });
+  const now = new Date();
+  const itemWithOverdue = {
+    ...item,
+    lendingRequests: item.lendingRequests.map((lendingRequest) => ({
+      ...lendingRequest,
+      isOverdue: isLendingRequestOverdue(lendingRequest, now),
+    })),
+  };
+
+  return json({ item: itemWithOverdue, communityId: params.communityId });
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -102,10 +112,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   await notifyLendingRequestStatusChange({
     lendingRequest,
     status: status as LendingStatus,
-    links: {
-      requester: `/communities/${communityId}/items/${itemId}`,
-      owner: `/communities/${communityId}/items/${itemId}/requests`,
-    },
+    ownerLink: `/communities/${communityId}/items/${itemId}/requests`,
   });
 
   return redirectWithFlash(
@@ -114,6 +121,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     successFlash(
       lendingRequestStatusConfirmation({
         status: status as LendingStatus,
+        previousStatus: lendingRequest.status,
         requesterName:
           lendingRequest.requester.name || lendingRequest.requester.email,
         itemName: lendingRequest.item.name,
@@ -123,17 +131,23 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
 };
 
 function DueDateText({
-  dueDate,
+  request,
 }: {
-  dueDate: Date | string | null | undefined;
+  request: { status: string; dueDate: string | null; isOverdue: boolean };
 }) {
-  if (!dueDate) {
+  if (!request.dueDate) {
     return null;
   }
 
   return (
     <p className="mt-1 text-sm text-gray-600">
-      Suggested return {formatDueDate(dueDate)}
+      {request.status === "BORROWED" ? "Due back" : "Suggested return"}{" "}
+      {formatDueDate(request.dueDate)}
+      {request.isOverdue ? (
+        <span className="ml-2 inline-flex rounded-full bg-danger-100 px-2 py-0.5 text-xs font-medium text-danger-800">
+          Overdue
+        </span>
+      ) : null}
     </p>
   );
 }
@@ -188,7 +202,8 @@ export default function ItemRequestsPage() {
           {hasHolder ? (
             <p className="mb-4 text-sm text-gray-600">
               Approve is unavailable while this item is checked out, ready for
-              pickup, or borrowed. Mark that one returned first.
+              pickup, or borrowed. Mark that one returned, or withdraw its
+              approval, first.
             </p>
           ) : null}
           <div className="space-y-4">
@@ -207,7 +222,7 @@ export default function ItemRequestsPage() {
                       Requested on{" "}
                       {formatLendingRequestDateTime(request.createdAt)}
                     </p>
-                    <DueDateText dueDate={request.dueDate} />
+                    <DueDateText request={request} />
                     {request.requestNote && (
                       <p className="mt-2 text-sm text-gray-700">
                         "{request.requestNote}"
@@ -256,13 +271,26 @@ export default function ItemRequestsPage() {
                           : "Approve"}
                       </button>
                     </Form>
-                    <Form method="post" className="inline">
+                    <Form method="post" className="space-y-2">
                       <input
                         type="hidden"
                         name="requestId"
                         value={request.id}
                       />
                       <input type="hidden" name="status" value="REJECTED" />
+                      <label
+                        htmlFor={`responseNote-${request.id}`}
+                        className="block text-xs font-medium text-gray-700"
+                      >
+                        Note to borrower if rejecting (optional)
+                      </label>
+                      <input
+                        id={`responseNote-${request.id}`}
+                        type="text"
+                        name="responseNote"
+                        maxLength={500}
+                        className="w-full rounded-md border border-gray-300 px-2 py-1 text-sm"
+                      />
                       <button
                         type="submit"
                         disabled={isNavigationSubmittingFields(navigation, {
@@ -319,7 +347,7 @@ export default function ItemRequestsPage() {
                         {formatLendingRequestDateTime(request.borrowedAt)}
                       </p>
                     ) : null}
-                    <DueDateText dueDate={request.dueDate} />
+                    <DueDateText request={request} />
                     {request.requestNote && (
                       <p className="mt-2 text-sm text-gray-700">
                         "{request.requestNote}"
@@ -381,15 +409,15 @@ export default function ItemRequestsPage() {
                       {request.requester.name || request.requester.email}
                     </h4>
                     <p className="text-sm text-gray-600">Ready for pickup</p>
-                    <DueDateText dueDate={request.dueDate} />
+                    <DueDateText request={request} />
                     {request.requestNote && (
                       <p className="mt-2 text-sm text-gray-700">
                         "{request.requestNote}"
                       </p>
                     )}
                   </div>
-                  <div className="ml-4">
-                    <Form method="post" className="inline">
+                  <div className="ml-4 flex flex-col items-stretch gap-2">
+                    <Form method="post">
                       <input
                         type="hidden"
                         name="requestId"
@@ -403,7 +431,7 @@ export default function ItemRequestsPage() {
                           status: "BORROWED",
                         })}
                         className={submitButtonClassName(
-                          "rounded-md bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-700"
+                          "w-full rounded-md bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-700"
                         )}
                       >
                         {isNavigationSubmittingFields(navigation, {
@@ -412,6 +440,38 @@ export default function ItemRequestsPage() {
                         })
                           ? "Saving…"
                           : "Mark as Borrowed"}
+                      </button>
+                    </Form>
+                    <Form method="post">
+                      <input type="hidden" name="requestId" value={request.id} />
+                      <input type="hidden" name="status" value="REJECTED" />
+                      <button
+                        type="submit"
+                        disabled={isNavigationSubmittingFields(navigation, {
+                          requestId: request.id,
+                          status: "REJECTED",
+                        })}
+                        className={submitButtonClassName(
+                          "w-full rounded-md bg-danger-500 px-4 py-2 text-sm text-white hover:bg-danger-700"
+                        )}
+                        onClick={(event) => {
+                          if (
+                            !confirm(
+                              `Withdraw your approval for ${
+                                request.requester.name || request.requester.email
+                              }?`
+                            )
+                          ) {
+                            event.preventDefault();
+                          }
+                        }}
+                      >
+                        {isNavigationSubmittingFields(navigation, {
+                          requestId: request.id,
+                          status: "REJECTED",
+                        })
+                          ? "Withdrawing…"
+                          : "Withdraw approval"}
                       </button>
                     </Form>
                   </div>
@@ -448,7 +508,7 @@ export default function ItemRequestsPage() {
                         ? "Cancelled"
                         : "Rejected"}
                     </p>
-                    <DueDateText dueDate={request.dueDate} />
+                    <DueDateText request={request} />
                     {request.requestNote && (
                       <p className="mt-2 text-sm text-gray-700">
                         "{request.requestNote}"
