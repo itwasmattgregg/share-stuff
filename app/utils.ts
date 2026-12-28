@@ -2,6 +2,7 @@ import { useMatches } from "@remix-run/react";
 import { useMemo } from "react";
 
 import type { User } from "~/models/user.server";
+import { formatDate, formatDateTime } from "~/utils/time-zone";
 
 const DEFAULT_REDIRECT = "/";
 
@@ -73,28 +74,14 @@ export function validateEmail(email: unknown): email is string {
   return typeof email === "string" && email.length > 3 && email.includes("@");
 }
 
-/**
- * Fixed locale and time zone so the server render and the browser's hydration
- * produce the same text whatever the viewer's settings.
- */
+/** Date and time in the viewer's own time zone. See ~/utils/time-zone. */
 export function formatLendingRequestDateTime(date: Date | string) {
-  return `${new Date(date).toLocaleString("en-US", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })} UTC`;
+  return formatDateTime(date);
 }
 
+/** Date only, in the viewer's own time zone. */
 export function formatShortDate(date: Date | string) {
-  return new Date(date).toLocaleDateString("en-US", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return formatDate(date);
 }
 
 export function formatDays(days: number | null) {

@@ -8,6 +8,11 @@ import { RemixBrowser } from "@remix-run/react";
 import { startTransition, StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
 
+import { readTimeZoneCookie, setClientTimeZone } from "~/utils/time-zone";
+
+// Hydrate with the zone the server rendered with (it read the same cookie).
+setClientTimeZone(readTimeZoneCookie(document.cookie));
+
 startTransition(() => {
   hydrateRoot(
     document,

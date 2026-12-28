@@ -15,18 +15,8 @@ import {
   isNavigationSubmittingFields,
   submitButtonClassName,
 } from "~/utils/form-submission";
+import { formatDateTime } from "~/utils/time-zone";
 
-/** Fixed locale and time zone so server and client render the same text. */
-function formatNotificationDateTime(date: string) {
-  return `${new Date(date).toLocaleString("en-US", {
-    timeZone: "UTC",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })} UTC`;
-}
 
 function getPage(request: Request) {
   const page = Number(new URL(request.url).searchParams.get("page"));
@@ -144,7 +134,7 @@ export default function NotificationsPage() {
                     {notification.message}
                   </p>
                   <p className="text-xs text-neutral-500 mt-2">
-                    {formatNotificationDateTime(notification.createdAt)}
+                    {formatDateTime(notification.createdAt)}
                   </p>
                 </div>
                 <div className="ml-4 flex gap-2">

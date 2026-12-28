@@ -14,6 +14,7 @@ import {
 } from "@remix-run/react";
 
 import ErrorPage from "~/components/ErrorPage";
+import TimeZoneSync from "~/components/TimeZoneSync";
 import NetworkErrorPage from "~/components/NetworkErrorPage";
 import OfflineBanner from "~/components/OfflineBanner";
 import OfflineQueueProvider from "~/components/OfflineQueueProvider";
@@ -125,6 +126,7 @@ export default function App() {
 
   return (
     <Document>
+      <TimeZoneSync />
       <OfflineQueueProvider userId={user?.id ?? null}>
         <Outlet />
       </OfflineQueueProvider>
