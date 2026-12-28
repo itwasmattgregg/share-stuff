@@ -3,7 +3,9 @@ import { json } from "@remix-run/node";
 import { Link, useLoaderData } from "@remix-run/react";
 
 import ArchiveCommunityForm from "~/components/ArchiveCommunityForm";
+import AuditLogList from "~/components/AuditLogList";
 import { getCommunityForAdmin, requireAdmin } from "~/models/admin.server";
+import { getAuditLog } from "~/models/audit.server";
 import { setCommunityArchived } from "~/models/community.server";
 import { redirectWithFlash, requireUserId } from "~/session.server";
 import { formatAdminDate } from "~/utils/admin-date";
@@ -23,7 +25,14 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const userId = await requireUserId(request);
   await requireAdmin({ userId });
 
-  return json({ community: await requireCommunity(params.communityId) });
+  const community = await requireCommunity(params.communityId);
+  const history = await getAuditLog({
+    targetType: "COMMUNITY",
+    targetId: community.id,
+    pageSize: 20,
+  });
+
+  return json({ community, history });
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -38,21 +47,25 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   }
 
   const isArchived = intent === "archive";
-  await setCommunityArchived({ id: community.id, isArchived });
+  await setCommunityArchived({
+    id: community.id,
+    isArchived,
+    adminId: userId,
+  });
 
   return redirectWithFlash(
     request,
     `/admin/communities/${community.id}`,
     successFlash(
       isArchived
-        ? `${community.name} has been archived.`
+        ? `${community.name} is archived. Only an admin can restore it.`
         : `${community.name} has been restored. It stays unlisted until its owner lists it again.`
     )
   );
 };
 
 export default function AdminCommunityPage() {
-  const { community } = useLoaderData<typeof loader>();
+  const { community, history } = useLoaderData<typeof loader>();
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
@@ -67,7 +80,9 @@ export default function AdminCommunityPage() {
           {community.name}
           {community.isArchived ? (
             <span className="ml-3 rounded-full bg-gray-100 px-3 py-1 align-middle text-xs font-medium text-gray-700">
-              Archived
+              {community.archivedByAdmin
+                ? "Archived by an admin"
+                : "Archived by its owner"}
             </span>
           ) : null}
         </h1>
@@ -78,7 +93,13 @@ export default function AdminCommunityPage() {
         <div>
           <dt className="font-medium text-gray-500">Owner</dt>
           <dd className="text-gray-900">
-            {community.owner.name || "No name set"} ({community.owner.email})
+            <Link
+              to={`/admin/users/${community.owner.id}`}
+              className="text-primary-600 hover:text-primary-800"
+            >
+              {community.owner.name || "No name set"}
+            </Link>{" "}
+            ({community.owner.email})
           </dd>
         </div>
         <div>
@@ -129,9 +150,12 @@ export default function AdminCommunityPage() {
             className="flex flex-wrap items-center justify-between gap-2 px-6 py-3"
           >
             <span>
-              <span className="font-medium text-gray-900">
+              <Link
+                to={`/admin/users/${membership.user.id}`}
+                className="font-medium text-primary-600 hover:text-primary-800"
+              >
                 {membership.user.name || "No name set"}
-              </span>{" "}
+              </Link>{" "}
               <span className="text-gray-500">{membership.user.email}</span>
             </span>
             <span className="text-gray-500">
@@ -140,6 +164,19 @@ export default function AdminCommunityPage() {
           </li>
         ))}
       </ul>
+
+      <h2 className="mb-3 mt-8 text-xl font-semibold text-gray-800">
+        Admin history
+      </h2>
+      <AuditLogList entries={history.entries} />
+      {history.hasOlder ? (
+        <Link
+          to={`/admin/audit?type=COMMUNITY&target=${community.id}`}
+          className="mt-3 inline-block text-sm text-primary-600 hover:text-primary-800"
+        >
+          View full history →
+        </Link>
+      ) : null}
     </div>
   );
 }

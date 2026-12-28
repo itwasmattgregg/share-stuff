@@ -18,27 +18,37 @@
       body {
         margin: 0;
         min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
         padding: calc(1rem + env(safe-area-inset-top))
           calc(1rem + env(safe-area-inset-right))
           calc(1rem + env(safe-area-inset-bottom))
           calc(1rem + env(safe-area-inset-left));
         background: #fafaf9;
         color: #1c1917;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-          Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
         line-height: 1.5;
       }
       main {
         width: 100%;
         max-width: 32rem;
-        padding: 2rem;
-        text-align: center;
+        margin: 0 auto;
+      }
+      section {
+        margin-bottom: 1rem;
+        padding: 1.5rem;
         background: #fff;
         border: 1px solid #e7e5e4;
         border-radius: 0.5rem;
+      }
+      .intro {
+        text-align: center;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h2 {
+        margin: 0;
+        font-size: 1.25rem;
       }
       h1 {
         margin: 1rem 0 0;
@@ -48,10 +58,65 @@
         margin: 1rem 0 0;
         color: #57534e;
       }
+      fieldset {
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      fieldset:disabled {
+        opacity: 0.6;
+      }
+      label {
+        display: block;
+        margin-top: 1rem;
+        font-size: 0.875rem;
+        font-weight: 500;
+      }
+      input,
+      select,
+      textarea {
+        width: 100%;
+        min-height: 44px;
+        margin-top: 0.25rem;
+        padding: 0.5rem 0.75rem;
+        border: 1px solid #d6d3d1;
+        border-radius: 0.375rem;
+        background: #fff;
+        color: inherit;
+        /* Below 16px iOS zooms in on focus. */
+        font: inherit;
+        font-size: 1rem;
+      }
+      .success,
+      .error {
+        padding: 0.75rem 1rem;
+        border-radius: 0.375rem;
+      }
+      .success {
+        background: #f0fdfa;
+        color: #115e59;
+      }
+      .error {
+        background: #fff1f2;
+        color: #be123c;
+      }
+      ul {
+        margin: 0.5rem 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        border-top: 1px solid #e7e5e4;
+        overflow-wrap: anywhere;
+      }
       button {
         width: 100%;
         min-height: 44px;
-        margin-top: 2rem;
+        margin-top: 1.5rem;
         padding: 0.75rem 1rem;
         border: 0;
         border-radius: 0.5rem;
@@ -61,6 +126,13 @@
         font-weight: 500;
         cursor: pointer;
       }
+      button.plain {
+        width: auto;
+        margin: 0;
+        padding: 0.5rem;
+        background: none;
+        color: #e11d48;
+      }
       button:focus-visible {
         outline: 2px solid #2563eb;
         outline-offset: 2px;
@@ -69,14 +141,82 @@
   </head>
   <body>
     <main>
-      <img src="/favicon.svg" alt="" width="56" height="56" />
-      <h1>You're offline</h1>
-      <p>
-        ShareStuff needs a connection to show your items and communities. This
-        page will reload by itself once you're back online.
-      </p>
-      <button type="button" id="retry">Try again</button>
+      <section class="intro">
+        <img src="/favicon.svg" alt="" width="56" height="56" />
+        <h1>You're offline</h1>
+        <p>ShareStuff needs a connection to show your items and communities.</p>
+        <p id="back-online" role="status" hidden>
+          You're back online. Save the item below first, or leave without it.
+        </p>
+        <button type="button" id="retry">Try again</button>
+      </section>
+
+      <section>
+        <h2>Add an item</h2>
+        <p id="add-notice">Loading…</p>
+        <!-- Enabled by offline-add.js once it knows who is signed in. -->
+        <form id="add-form" autocomplete="off" novalidate>
+          <fieldset id="add-fields" disabled>
+            <label for="name">Item name *</label>
+            <input id="name" name="name" type="text" />
+
+            <!-- Options as in app/utils/item-form.ts. -->
+            <label for="category">Category</label>
+            <select id="category" name="category">
+              <option value="">Select category</option>
+              <option>Book</option>
+              <option>Tool</option>
+              <option>DVD/Blu-ray</option>
+              <option>Game</option>
+              <option>Kitchen Item</option>
+              <option>Electronics</option>
+              <option>Sports Equipment</option>
+              <option>Clothing</option>
+              <option>Other</option>
+            </select>
+
+            <div id="edition-field" hidden>
+              <label for="edition">Edition (optional)</label>
+              <input
+                id="edition"
+                name="edition"
+                type="text"
+                placeholder="e.g. Illustrated, 50th anniversary"
+              />
+            </div>
+
+            <label for="condition">Condition</label>
+            <select id="condition" name="condition">
+              <option value="">Select condition</option>
+              <option>Excellent</option>
+              <option>Good</option>
+              <option>Fair</option>
+              <option>Poor</option>
+            </select>
+
+            <label for="description">Description</label>
+            <textarea id="description" name="description" rows="3"></textarea>
+
+            <label for="tags">Tags, separated by commas</label>
+            <input id="tags" name="tags" type="text" />
+
+            <label for="photo">Photo</label>
+            <input id="photo" name="photo" type="file" accept="image/*" />
+
+            <button type="submit">Save on this device</button>
+          </fieldset>
+        </form>
+        <p id="add-message" role="status" hidden></p>
+      </section>
+
+      <section id="waiting" hidden>
+        <h2 id="waiting-title"></h2>
+        <ul id="waiting-list"></ul>
+      </section>
+      <p id="others-note" hidden></p>
     </main>
+    <script src="/offline-store.js"></script>
+    <script src="/offline-add.js"></script>
     <script>
       (function () {
         // Normally shown in place of the page that failed, so reloading retries
@@ -95,7 +235,14 @@
           if (!navigator.onLine || document.hidden) return;
           fetch("/healthcheck", { cache: "no-store" })
             .then(function (response) {
-              if (response.ok) retry();
+              if (!response.ok) return;
+              // Reloading would lose an item that is still being typed.
+              var hasUnsavedItem = window.hasUnsavedItem;
+              if (hasUnsavedItem && hasUnsavedItem()) {
+                document.getElementById("back-online").hidden = false;
+              } else {
+                retry();
+              }
             })
             .catch(function () {});
         }

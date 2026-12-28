@@ -26,14 +26,15 @@ ShareStuff lets people create and join private communities where they share thei
 - Optional photo per item (client-side compression, stored in Cloudflare R2)
 - Items belong to you, not to a community: they are visible in every community you belong to
 - Tag items, and search or filter by tag
-- Mark items as available or unavailable
+- Take an item off the shelf with "Not lending this right now"; it stays that way until you switch it back
+- Add items while offline in the installed app; they upload when you're back online
 - Manually check an item out to a free-text name (for people who aren't users)
 - Edit or delete your items at any time
 
 ### Lending
 
 - Request to borrow an item with an optional note and suggested return date
-- Several people can request the same item. Owners see requests oldest first and choose whom to approve; the next person waiting is notified when the item frees up
+- Several people can request the same item. The queue is first come, first served: only the first request in line can be approved, and an owner skips someone by declining them. The next person waiting is notified when the item frees up
 - Status lifecycle: `PENDING → APPROVED → BORROWED → RETURNED`. A request can also end as `REJECTED` (declined by the owner) or `CANCELLED` (cancelled by the borrower, or approval withdrawn by the owner)
 - Only the owner can see who has an item; other members see that it is out
 - Manual checkout for out-of-band lending to non-users
@@ -41,7 +42,8 @@ ShareStuff lets people create and join private communities where they share thei
 
 ### Notifications
 
-- In-app only: there are no email or push notifications (email is used for signup verification and password resets)
+- Shown in the app, and also sent by email (can be turned off in the profile)
+- Sent as push notifications to devices that enable them, once VAPID keys are configured (see [DEPLOYMENT.md](./DEPLOYMENT.md))
 - Sent for join requests, membership decisions, and borrow request updates
 - Mark individual notifications as read or delete them
 - Unread count badge in the navigation
@@ -50,7 +52,9 @@ ShareStuff lets people create and join private communities where they share thei
 
 - Review reports about members and communities
 - View every community, and archive or restore it
-- View users; super admins can change roles
+- View users and suspend or reinstate accounts; super admins can change roles
+- Archive a community so that its owner cannot restore it
+- Audit log of admin actions
 - Platform statistics
 
 See [ADMIN_SETUP.md](./ADMIN_SETUP.md) to create the first admin.
@@ -58,7 +62,8 @@ See [ADMIN_SETUP.md](./ADMIN_SETUP.md) to create the first admin.
 ### Installable app (PWA)
 
 - Can be installed to a phone or desktop home screen
-- Shows a fallback page when offline. Only static assets are cached, so communities, items, and requests need a connection
+- Items can be added offline; they are kept on the device and upload when you're back online. Everything else needs a connection
+- Only static assets are cached. Pages are sent with `no-store`, so private pages are not kept on a shared device
 
 ## How the data fits together
 

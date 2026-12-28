@@ -20,6 +20,9 @@ const mockUser = {
   name: "Member",
   role: "USER" as const,
   emailVerifiedAt: new Date(),
+  suspendedAt: null,
+  suspendedReason: null,
+  emailNotifications: true,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

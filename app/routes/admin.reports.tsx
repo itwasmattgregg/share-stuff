@@ -97,10 +97,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return json({ error: "Invalid status" }, { status: 400 });
   }
 
-  await updateReportStatus({
+  const report = await updateReportStatus({
     id: reportId,
     status: status as ReportStatus,
+    actorId: userId,
   });
+  if (!report) {
+    return json({ error: "Report not found" }, { status: 404 });
+  }
 
   const redirectTo = formData.get("redirectTo");
   return redirect(
@@ -198,7 +202,11 @@ export default function AdminReportsPage() {
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {data.reports.map((report) => (
-                  <tr key={report.id} className="align-top">
+                  <tr
+                    key={report.id}
+                    id={`report-${report.id}`}
+                    className="align-top"
+                  >
                     <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                       {formatAdminDate(report.createdAt)}
                       <div className="text-xs text-gray-400">
@@ -217,12 +225,19 @@ export default function AdminReportsPage() {
                           report.reportType}
                       </div>
                       {report.targetLink ? (
-                        <Link
-                          to={report.targetLink}
-                          className="text-primary-600 hover:text-primary-800"
-                        >
-                          {report.targetLabel}
-                        </Link>
+                        <>
+                          <Link
+                            to={report.targetLink}
+                            className="text-primary-600 hover:text-primary-800"
+                          >
+                            {report.targetLabel}
+                          </Link>
+                          <div className="text-xs text-gray-500">
+                            {report.reportType === "USER"
+                              ? "Open to review or suspend"
+                              : "Open to review or archive"}
+                          </div>
+                        </>
                       ) : (
                         <div className="text-gray-500">{report.targetLabel}</div>
                       )}

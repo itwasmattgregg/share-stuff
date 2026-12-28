@@ -10,6 +10,16 @@ export async function getUserById(id: User["id"]) {
   return prisma.user.findUnique({ where: { id } });
 }
 
+/** Cheap check for every authenticated request. */
+export async function getAccountStatus(id: User["id"]) {
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { suspendedAt: true },
+  });
+  if (!user) return "missing" as const;
+  return user.suspendedAt ? ("suspended" as const) : ("active" as const);
+}
+
 /**
  * New accounts are stored with a normalised email, but older rows may contain
  * capitals, so fall back to a case-insensitive match when the normalised
@@ -84,20 +94,35 @@ export async function registerUser({
   }
 
   const userId = existingUser.id;
-  const [, , , user] = await prisma.$transaction([
-    prisma.emailVerificationToken.deleteMany({ where: { userId } }),
-    prisma.passwordResetToken.deleteMany({ where: { userId } }),
+  // Re-check "still unverified" inside the transaction: hashing above takes
+  // long enough for the real owner to confirm the account in between, and a
+  // late overwrite would put this signup's password on a verified account.
+  const user = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.user.updateMany({
+      where: { id: userId, emailVerifiedAt: null },
+      data: { email: normalizeEmail(email), name: name ?? null },
+    });
+
+    if (claimed.count === 0) {
+      return null;
+    }
+
+    await tx.emailVerificationToken.deleteMany({ where: { userId } });
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
     // Only an invite used by the earlier signup can have created these.
-    prisma.communityMembership.deleteMany({ where: { userId } }),
-    prisma.user.update({
-      where: { id: userId },
-      data: {
-        email: normalizeEmail(email),
-        name: name ?? null,
-        password: { upsert: { create: { hash }, update: { hash } } },
-      },
-    }),
-  ]);
+    await tx.communityMembership.deleteMany({ where: { userId } });
+    await tx.password.upsert({
+      where: { userId },
+      create: { userId, hash },
+      update: { hash },
+    });
+
+    return tx.user.findUniqueOrThrow({ where: { id: userId } });
+  });
+
+  if (!user) {
+    return { status: "already-verified", user: existingUser };
+  }
 
   return { status: "registered", user };
 }
@@ -123,6 +148,11 @@ export async function verifyLogin(
 
   if (!isValid) {
     return { status: "invalid" as const };
+  }
+
+  // Only revealed to someone who knows the password.
+  if (user.suspendedAt) {
+    return { status: "suspended" as const };
   }
 
   if (!user.emailVerifiedAt) {

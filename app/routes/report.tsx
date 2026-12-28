@@ -9,6 +9,7 @@ import {
 } from "@remix-run/react";
 import { useEffect, useRef } from "react";
 
+import Layout from "~/components/Layout";
 import type { ReportTarget } from "~/models/report.server";
 import {
   canReportTarget,
@@ -94,7 +95,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 export default function ReportPage() {
   // /report/success is a child of this route and replaces the form.
   const outlet = useOutlet();
-  return outlet ?? <ReportForm />;
+  return <Layout>{outlet ?? <ReportForm />}</Layout>;
 }
 
 function ReportForm() {
@@ -286,7 +287,10 @@ function ReportForm() {
           <ul className="text-sm text-primary-800 space-y-1">
             <li>• Your report will be reviewed by platform administrators</li>
             <li>• We may contact you for additional information</li>
-            <li>• Appropriate action will be taken based on our guidelines</li>
+            <li>
+              • They can suspend accounts and archive communities that break our
+              guidelines
+            </li>
           </ul>
         </div>
 

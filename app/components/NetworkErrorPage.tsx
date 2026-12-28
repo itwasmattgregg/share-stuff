@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import ShareStuffLogo from "~/components/ShareStuffLogo";
 import { NETWORK_ERROR_COPY, OFFLINE_ERROR_COPY } from "~/utils/error-copy";
+import { rescueLostSubmit } from "~/utils/offline-draft";
 import { useOnlineStatus } from "~/utils/use-online-status";
 
 /**
@@ -9,11 +10,21 @@ import { useOnlineStatus } from "~/utils/use-online-status";
  * current URL again; if that fails too, the service worker answers with the
  * offline page, which keeps retrying by itself.
  *
+ * If what got lost was a new item, it is saved on the device instead.
+ *
  * Unlike ErrorPage this offers no links, since they would fail the same way.
  */
 export default function NetworkErrorPage() {
   const isOnline = useOnlineStatus();
   const copy = isOnline ? NETWORK_ERROR_COPY : OFFLINE_ERROR_COPY;
+
+  const [rescuedName, setRescuedName] = useState<string | null>(null);
+
+  useEffect(() => {
+    void rescueLostSubmit().then((name) => {
+      if (name) setRescuedName(name);
+    });
+  }, []);
 
   useEffect(() => {
     const reload = () => window.location.reload();
@@ -31,6 +42,15 @@ export default function NetworkErrorPage() {
         <div className="w-full max-w-lg rounded-lg border border-neutral-200 bg-white p-8 text-center shadow-sm">
           <h1 className="text-2xl font-bold text-neutral-900">{copy.title}</h1>
           <p className="mt-4 text-neutral-600">{copy.message}</p>
+          {rescuedName ? (
+            <p
+              role="status"
+              className="mt-4 rounded-md border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-800"
+            >
+              <span className="font-medium">{rescuedName}</span> is saved on this
+              device and will upload when ShareStuff can be reached.
+            </p>
+          ) : null}
           <button
             type="button"
             onClick={() => window.location.reload()}

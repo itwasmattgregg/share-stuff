@@ -13,6 +13,11 @@ model User {
   name  String?
   role  String  @default("USER")
   emailVerifiedAt DateTime?
+  // Set by an admin; a suspended user cannot sign in or use the app.
+  suspendedAt     DateTime?
+  suspendedReason String?
+  // Whether in-app notifications are also sent by email.
+  emailNotifications Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -30,6 +35,43 @@ model User {
   reports              Report[]
   notifications        Notification[]
   communityInvites      CommunityInvite[]
+  pushSubscriptions     PushSubscription[]
+  adminAuditLogs        AdminAuditLog[]
+}
+
+// One row per browser/device that has allowed push notifications.
+model PushSubscription {
+  id       String @id @default(cuid())
+  endpoint String @unique
+  p256dh   String
+  auth     String
+
+  createdAt DateTime @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Append-only record of what admins did. The actor's email is copied in so
+// the entry still reads correctly after the admin's account is deleted.
+model AdminAuditLog {
+  id         String  @id @default(cuid())
+  action     String // e.g. "USER_SUSPENDED", "ROLE_CHANGED", "COMMUNITY_ARCHIVED"
+  targetType String // "USER" | "COMMUNITY" | "REPORT"
+  targetId   String
+  targetLabel String?
+  details    String?
+  actorEmail String
+
+  createdAt DateTime @default(now())
+
+  actorId String?
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
 }
 
 model Password {
@@ -74,6 +116,8 @@ model Community {
   rules       String?
   isListed    Boolean @default(true)
   isArchived  Boolean @default(false)
+  // True when an admin archived it; the owner cannot restore it themselves.
+  archivedByAdmin Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -134,6 +178,13 @@ model Item {
   // manually checked out; presence also forces isAvailable=false.
   checkedOutTo String?
   checkedOutAt DateTime?
+  // Owner has taken the item off the shelf (repair, in use, ...). Unlike
+  // isAvailable, which is derived from the lending queue, this is the owner's
+  // own choice and survives the queue emptying.
+  ownerUnavailable Boolean @default(false)
+  // Id generated in the browser for items added while offline, so a retried
+  // sync cannot create the same item twice.
+  clientRequestId String? @unique
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

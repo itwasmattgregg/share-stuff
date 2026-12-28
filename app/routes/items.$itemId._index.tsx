@@ -11,18 +11,21 @@ import {
 import {
   clearItemManualCheckout,
   getItem,
+  LendingBlockedError,
   markItemManuallyCheckedOut,
   markLendingRequestBorrowed,
   notifyLendingRequestStatusChange,
   notifyNextInQueue,
+  setItemOwnerUnavailable,
   updateLendingRequestForItemOwner,
 } from "~/models/item.server";
 import type { LendingStatus } from "~/models/item.server";
 import ItemPhoto from "~/components/ItemPhoto";
 import TagPills from "~/components/TagPills";
+import ToggleSwitch from "~/components/ToggleSwitch";
 import { redirectWithFlash, requireUserId } from "~/session.server";
 import { formatLendingRequestDateTime } from "~/utils";
-import { successFlash } from "~/utils/flash";
+import { errorFlash, successFlash } from "~/utils/flash";
 import {
   isNavigationSubmittingFields,
   submitButtonClassName,
@@ -32,10 +35,12 @@ import {
   formatDueDateInputValue,
   getItemLendingDisplay,
   getPendingRequestsOldestFirst,
+  getQueueBlockedReason,
   HOLDER_LENDING_STATUSES,
   isLendingRequestOverdue,
   itemLendingBadgeClassName,
   lendingRequestStatusConfirmation,
+  ownerHoldConfirmation,
   parseOptionalDueDate,
 } from "~/utils/lending-request";
 
@@ -83,7 +88,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const status = formData.get("status");
   const responseNote = formData.get("responseNote");
 
-  const handleModelError = (error: Error) => {
+  const handleModelError = async (error: Error) => {
+    if (error instanceof LendingBlockedError) {
+      throw await redirectWithFlash(
+        request,
+        `/items/${itemId}`,
+        errorFlash(error.message)
+      );
+    }
     if (error.message === "Unauthorized") {
       throw new Response("Unauthorized", { status: 403 });
     }
@@ -142,6 +154,31 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       `/items/${itemId}`,
       successFlash(
         `${item.name} is marked as returned from ${item.checkedOutTo}.`
+      )
+    );
+  }
+
+  if (intent === "set-owner-unavailable") {
+    const ownerUnavailable = formData.get("ownerUnavailable") === "true";
+    const hold = await setItemOwnerUnavailable({
+      userId,
+      itemId,
+      ownerUnavailable,
+    }).catch(handleModelError);
+
+    if (hold.lifted) {
+      await notifyNextInQueue({ itemId, ownerLink: `/items/${itemId}` });
+    }
+
+    return redirectWithFlash(
+      request,
+      `/items/${itemId}`,
+      successFlash(
+        ownerHoldConfirmation({
+          ownerUnavailable,
+          hasHolder: hold.hasHolder,
+          itemName: hold.name,
+        })
       )
     );
   }
@@ -252,7 +289,8 @@ export default function ItemDetailPage() {
   const lendingDisplay = getItemLendingDisplay(
     data.item.lendingRequests,
     data.item.isAvailable,
-    data.item.checkedOutTo
+    data.item.checkedOutTo,
+    data.item.ownerUnavailable
   );
   const borrowedRequest = data.item.lendingRequests.find(
     (request) => request.status === "BORROWED"
@@ -277,6 +315,10 @@ export default function ItemDetailPage() {
         request.status as (typeof HOLDER_LENDING_STATUSES)[number]
       )
     );
+  const queueBlockedReason = getQueueBlockedReason({
+    hasHolder,
+    ownerUnavailable: data.item.ownerUnavailable,
+  });
 
   return (
     <div className="max-w-4xl">
@@ -359,6 +401,47 @@ export default function ItemDetailPage() {
         </div>
 
         <div className="space-y-6">
+          <div className="rounded-lg border border-gray-200 bg-white p-6">
+            <Form
+              method="post"
+              action="?index"
+              className="flex items-center justify-between gap-3"
+            >
+              <input
+                type="hidden"
+                name="intent"
+                value="set-owner-unavailable"
+              />
+              <input
+                type="hidden"
+                name="ownerUnavailable"
+                value={data.item.ownerUnavailable ? "false" : "true"}
+              />
+              <h3 className="text-lg font-semibold">
+                Not lending this right now
+              </h3>
+              <ToggleSwitch
+                type="submit"
+                checked={data.item.ownerUnavailable}
+                label="Not lending this right now"
+                disabled={isNavigationSubmittingFields(navigation, {
+                  intent: "set-owner-unavailable",
+                })}
+              />
+            </Form>
+            <p className="mt-2 text-sm text-gray-600">
+              {data.item.ownerUnavailable
+                ? "Nobody can request or be approved for this item until you turn this off."
+                : "Turn this on to stop new requests and approvals, for example while the item is being repaired."}
+              {hasHolder
+                ? " The current loan isn't affected; this takes effect once it ends."
+                : null}
+              {pendingRequests.length > 0
+                ? " Anyone already waiting keeps their place in line."
+                : null}
+            </p>
+          </div>
+
           <div className="rounded-lg border border-gray-200 bg-white p-6">
             <h3 className="text-lg font-semibold mb-4">Manual checkout</h3>
             <p className="mb-4 text-sm text-gray-600">
@@ -647,12 +730,10 @@ export default function ItemDetailPage() {
                     <h4 className="text-sm font-medium text-gray-700 mb-2">
                       Queue ({pendingRequests.length})
                     </h4>
-                    {hasHolder ? (
-                      <p className="mb-2 text-xs text-gray-600">
-                        Approve is unavailable while this item is checked out,
-                        ready for pickup, or borrowed.
-                      </p>
-                    ) : null}
+                    <p className="mb-2 text-xs text-gray-600">
+                      {queueBlockedReason ??
+                        "First come, first served. To skip someone, reject their request."}
+                    </p>
                     <div className="space-y-3">
                       {pendingRequests.map((request, index) => (
                         <div
@@ -709,7 +790,8 @@ export default function ItemDetailPage() {
                                 <button
                                   type="submit"
                                   disabled={
-                                    hasHolder ||
+                                    queueBlockedReason !== null ||
+                                    index > 0 ||
                                     isNavigationSubmittingFields(navigation, {
                                       requestId: request.id,
                                       status: "APPROVED",
@@ -726,6 +808,11 @@ export default function ItemDetailPage() {
                                     ? "Approving…"
                                     : "Approve"}
                                 </button>
+                                {index > 0 ? (
+                                  <p className="text-xs text-gray-600">
+                                    Approve or decline #1 first
+                                  </p>
+                                ) : null}
                               </Form>
                               <Form method="post" action="?index" className="space-y-2">
                                 <input

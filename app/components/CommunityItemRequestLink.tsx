@@ -11,6 +11,8 @@ type CommunityItemRequestLinkProps = {
   ownerId: string;
   userId: string;
   isAvailable: boolean;
+  /** The owner isn't lending the item, so new requests are refused. */
+  ownerUnavailable?: boolean;
   lendingRequests: Array<{ requesterId: string; status: string }>;
   className?: string;
 };
@@ -21,6 +23,7 @@ export default function CommunityItemRequestLink({
   ownerId,
   userId,
   isAvailable,
+  ownerUnavailable = false,
   lendingRequests,
   className = "flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-4 py-3 text-base font-medium shadow-md transition-colors min-h-[44px]",
 }: CommunityItemRequestLinkProps) {
@@ -41,6 +44,14 @@ export default function CommunityItemRequestLink({
       >
         {getBorrowerRequestStatusLabel(activeRequest.status)}
       </Link>
+    );
+  }
+
+  if (ownerUnavailable) {
+    return (
+      <span className={`${className} bg-neutral-100 text-neutral-600`}>
+        Not available right now
+      </span>
     );
   }
 

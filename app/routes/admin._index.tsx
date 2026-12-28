@@ -33,7 +33,7 @@ export default function AdminDashboardPage() {
             👥 User Management
           </h2>
           <p className="text-gray-600 mb-4">
-            View platform users. Super admins can change roles.
+            View platform users, and suspend or reinstate them. Super admins can change roles.
           </p>
           <Link
             to="/admin/users"
@@ -70,6 +70,21 @@ export default function AdminDashboardPage() {
             className="inline-block bg-warning-500 text-white px-4 py-2 rounded hover:bg-warning-700"
           >
             View Analytics
+          </Link>
+        </div>
+
+        <div className="bg-white border border-gray-200 rounded-lg p-6">
+          <h2 className="text-xl font-semibold text-gray-800 mb-3">
+            🧾 Audit Log
+          </h2>
+          <p className="text-gray-600 mb-4">
+            See what admins have changed, and when.
+          </p>
+          <Link
+            to="/admin/audit"
+            className="inline-block bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700"
+          >
+            View Audit Log
           </Link>
         </div>
       </div>

@@ -11,6 +11,8 @@ import {
 import { useState } from "react";
 
 import Layout from "~/components/Layout";
+import PushNotificationSettings from "~/components/PushNotificationSettings";
+import ToggleSwitch from "~/components/ToggleSwitch";
 import {
   cancelJoinRequest,
   getOwnedCommunitiesWithOtherMembers,
@@ -21,6 +23,7 @@ import {
   leaveCommunity,
 } from "~/models/community-membership.server";
 import { getUserItems, syncItemAvailability } from "~/models/item.server";
+import { getUserPushEndpoints, getVapidPublicKey } from "~/models/push.server";
 import { logout, redirectWithFlash, requireUserId } from "~/session.server";
 import {
   deleteUserByEmail,
@@ -87,7 +90,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }))
   );
 
+  const pushPublicKey = getVapidPublicKey();
+
   return json({
+    notificationSettings: {
+      email: user.emailNotifications,
+      push: pushPublicKey
+        ? {
+            publicKey: pushPublicKey,
+            endpoints: await getUserPushEndpoints({ userId }),
+          }
+        : null,
+    },
     user: {
       id: user.id,
       email: user.email,
@@ -150,6 +164,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       });
       return redirect("/profile");
     }
+  } else if (action === "update-email-notifications") {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { emailNotifications: formData.get("enabled") === "true" },
+    });
+    return redirect("/profile");
   } else if (action === "change-password") {
     const currentPassword = formData.get("currentPassword");
     const newPassword = formData.get("newPassword");
@@ -284,6 +304,9 @@ export default function ProfilePage() {
     action: "change-password",
   });
   const isDeletingAccount = useIsSubmittingFields({ action: "delete-account" });
+  const isUpdatingEmailNotifications = useIsSubmittingFields({
+    action: "update-email-notifications",
+  });
   const passwordUpdated = searchParams.get("passwordUpdated") === "1";
 
   return (
@@ -433,6 +456,56 @@ export default function ProfilePage() {
             </div>
           </Form>
         </div>
+
+        {/* Notifications */}
+        <section
+          id="notifications"
+          aria-labelledby="notifications-heading"
+          className="scroll-mt-20 rounded-lg border border-gray-200 bg-white p-6"
+        >
+          <h2
+            id="notifications-heading"
+            className="mb-4 text-xl font-semibold text-gray-800"
+          >
+            Notifications
+          </h2>
+          <div className="space-y-6">
+            <Form
+              method="post"
+              preventScrollReset
+              className="flex items-center justify-between gap-4"
+            >
+              <input
+                type="hidden"
+                name="action"
+                value="update-email-notifications"
+              />
+              <input
+                type="hidden"
+                name="enabled"
+                value={String(!data.notificationSettings.email)}
+              />
+              <div>
+                <h3 className="font-medium text-gray-900">
+                  Email notifications
+                </h3>
+                <p className="mt-1 text-sm text-gray-600">
+                  Send borrow requests, approvals and other updates to{" "}
+                  {data.user.email}.
+                </p>
+              </div>
+              <ToggleSwitch
+                type="submit"
+                checked={data.notificationSettings.email}
+                label="Email notifications"
+                disabled={isUpdatingEmailNotifications}
+              />
+            </Form>
+            {data.notificationSettings.push ? (
+              <PushNotificationSettings {...data.notificationSettings.push} />
+            ) : null}
+          </div>
+        </section>
 
         {/* My Communities */}
         <div className="bg-white border border-gray-200 rounded-lg p-6">
@@ -618,7 +691,8 @@ export default function ProfilePage() {
                 const display = getItemLendingDisplay(
                   item.lendingRequests,
                   item.isAvailable,
-                  item.checkedOutTo
+                  item.checkedOutTo,
+                item.ownerUnavailable
                 );
 
                 return (

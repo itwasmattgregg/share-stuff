@@ -50,6 +50,10 @@ function getTransport() {
             pass: config.pass,
           }
         : undefined,
+    // Nodemailer waits minutes by default, which would hold up queued emails.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
   });
 }
 
@@ -58,6 +62,7 @@ export async function sendEmail({ to, subject, text, html }: SendEmailArgs) {
   const transport = getTransport();
 
   if (!transport) {
+    if (process.env.NODE_ENV === "test") return;
     console.info(`[email] To: ${to}\nSubject: ${subject}\n${text}`);
     return;
   }
@@ -96,12 +101,13 @@ export async function sendEmailVerificationEmail({
   to: string;
   verifyUrl: string;
 }) {
-  const subject = "Verify your ShareStuff email address";
-  const text = `Verify your ShareStuff email address using this link (expires in 24 hours):\n\n${verifyUrl}\n\nIf you did not just sign up, do not open the link; you can ignore this email.`;
+  const subject = "Confirm your ShareStuff account";
+  const text = `Confirm your ShareStuff account using this link (expires in 24 hours):\n\n${verifyUrl}\n\nYou'll be asked for the password you chose when you signed up. If you don't know it, you can set a new one there.\n\nIf you didn't sign up, ignore this email. Nothing is activated unless you confirm.`;
   const html = `
-    <p>Verify your ShareStuff email address using the link below. This link expires in 24 hours.</p>
+    <p>Confirm your ShareStuff account using the link below. This link expires in 24 hours.</p>
     <p><a href="${verifyUrl}">${verifyUrl}</a></p>
-    <p>If you did not just sign up, do not open the link; you can ignore this email.</p>
+    <p>You'll be asked for the password you chose when you signed up. If you don't know it, you can set a new one there.</p>
+    <p>If you didn't sign up, ignore this email. Nothing is activated unless you confirm.</p>
   `;
 
   await sendEmail({ to, subject, text, html });

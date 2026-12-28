@@ -25,7 +25,7 @@ vi.mock("~/models/email.server", () => ({
   sendAccountExistsEmail: vi.fn(),
 }));
 
-import type { FormHTMLAttributes } from "react";
+import type { FormHTMLAttributes, ReactNode } from "react";
 import { screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -89,6 +89,10 @@ vi.mock("@remix-run/react", async (importOriginal) => {
     useNavigation: () => ({ state: "idle", formData: undefined }),
   };
 });
+
+vi.mock("~/components/Layout", () => ({
+  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
@@ -433,7 +437,7 @@ describe("report targets", () => {
     renderWithLoaderData(<AdminReportsPage />, data);
     expect(screen.getByRole("link", { name: "Sam" })).toHaveAttribute(
       "href",
-      `/admin/users#user-${member.id}`
+      `/admin/users/${member.id}`
     );
     expect(screen.getByRole("link", { name: "Book Club" })).toHaveAttribute(
       "href",

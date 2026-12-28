@@ -35,3 +35,18 @@ export function normalizeIsbn(raw: string) {
 export function isValidIsbn(isbn: string) {
   return isbn.length === 10 || isbn.length === 13;
 }
+
+export function composeItemName(
+  name: string,
+  edition: string | null | undefined,
+  category: string | null | undefined
+) {
+  const trimmedName = name.trim();
+  const trimmedEdition = edition?.trim() ?? "";
+
+  if (!isBookCategory(category) || !trimmedEdition) {
+    return trimmedName;
+  }
+
+  return `${trimmedName} (${trimmedEdition})`;
+}
