@@ -6,6 +6,7 @@ import {
   uploadObject,
 } from "~/models/storage.server";
 import { syncItemTags } from "~/models/tag.server";
+import { composeItemName } from "~/utils/item-form";
 import { parseItemPhotoUpload } from "~/utils/item-photo.server";
 import { normalizeExternalPhotoUrl } from "~/utils/item-photo-url";
 import { parseTagsFromForm, validateTagNames } from "~/utils/tag";
@@ -52,8 +53,8 @@ export async function createItemFromForm({
   formData: FormData;
   onPhotoProblem: "reject" | "skip";
 }): Promise<CreateItemResult> {
-  const name = optionalText(formData.get("name"));
-  if (!name) {
+  const rawName = optionalText(formData.get("name"));
+  if (!rawName) {
     return { ok: false, errors: { name: "Item name is required" } };
   }
 
@@ -75,6 +76,13 @@ export async function createItemFromForm({
   if (photoWarning && onPhotoProblem === "reject") {
     return { ok: false, errors: { photo: photoWarning } };
   }
+
+  const edition = formData.get("edition");
+  const name = composeItemName(
+    rawName,
+    typeof edition === "string" ? edition : null,
+    optionalText(formData.get("category"))
+  );
 
   const item = await createItem({
     name,

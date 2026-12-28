@@ -146,8 +146,12 @@
 
   async function save() {
     const value = (name) => form.elements[name].value.trim();
-    const name = value("name");
-    if (!name) {
+    const baseName = value("name");
+    // As composeItemName in app/utils/item-form.ts: books carry their edition
+    // in the title.
+    const edition = value("category") === "Book" ? value("edition") : "";
+    const name = edition ? baseName + " (" + edition + ")" : baseName;
+    if (!baseName) {
       say("Item name is required.", true);
       form.elements.name.focus();
       return;
@@ -200,6 +204,14 @@
     registerSync();
     await render();
   }
+
+  // The edition only applies to books.
+  const editionField = document.getElementById("edition-field");
+  const syncEditionField = () => {
+    editionField.hidden = form.elements.category.value !== "Book";
+  };
+  form.elements.category.addEventListener("change", syncEditionField);
+  form.addEventListener("reset", () => window.setTimeout(syncEditionField, 0));
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

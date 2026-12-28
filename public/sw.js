@@ -10,7 +10,7 @@
  * are served from the cache until the version (and so the cache name) changes.
  */
 self.importScripts("/sw-push.js");
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE_PREFIX = "sharestuff-static-";
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 

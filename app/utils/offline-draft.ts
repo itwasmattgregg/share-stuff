@@ -7,6 +7,7 @@ import {
   saveOfflineItem,
 } from "~/utils/offline-queue";
 import { parseTagsFromForm } from "~/utils/tag";
+import { composeItemName } from "~/utils/item-form";
 
 // The server's limits, see item-photo.server.ts.
 const MAX_PHOTO_BYTES = 512 * 1024;
@@ -48,7 +49,9 @@ export async function draftFromForm(
 
   return {
     draft: {
-      name: text("name"),
+      // The edition is folded into the name here, as the server does for an
+      // online add; the queued item then uploads without an edition field.
+      name: composeItemName(text("name"), text("edition"), text("category")),
       description: text("description"),
       category: text("category"),
       condition: text("condition"),
